@@ -268,6 +268,85 @@ func (c *Client) GetPlaylistTracks(ctx context.Context, playlistURI string, offs
 	return tracks, content.TotalCount, nil
 }
 
+// GetTrack 通过 pathfinder getTrack 获取单曲的本地化详情（受 Accept-Language 控制）。
+func (c *Client) GetTrack(ctx context.Context, trackURI string) (Track, error) {
+	if !strings.HasPrefix(trackURI, "spotify:track:") {
+		return Track{}, fmt.Errorf("无效曲目 URI: %s", trackURI)
+	}
+	raw, err := c.queryPathfinder(ctx, "getTrack", map[string]any{
+		"uri": trackURI,
+	})
+	if err != nil {
+		return Track{}, err
+	}
+
+	var resp struct {
+		Data struct {
+			TrackUnion struct {
+				URI      string `json:"uri"`
+				Name     string `json:"name"`
+				Duration struct {
+					TotalMilliseconds int64 `json:"totalMilliseconds"`
+				} `json:"duration"`
+				AlbumOfTrack struct {
+					Name     string `json:"name"`
+					CoverArt struct {
+						Sources []rawImage `json:"sources"`
+					} `json:"coverArt"`
+				} `json:"albumOfTrack"`
+				FirstArtist struct {
+					Items []struct {
+						Profile struct {
+							Name string `json:"name"`
+						} `json:"profile"`
+					} `json:"items"`
+				} `json:"firstArtist"`
+				OtherArtists struct {
+					Items []struct {
+						Profile struct {
+							Name string `json:"name"`
+						} `json:"profile"`
+					} `json:"items"`
+				} `json:"otherArtists"`
+			} `json:"trackUnion"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return Track{}, err
+	}
+
+	t := resp.Data.TrackUnion
+	if t.Name == "" {
+		return Track{}, fmt.Errorf("未返回曲目信息")
+	}
+
+	var artists []string
+	for _, a := range t.FirstArtist.Items {
+		if a.Profile.Name != "" {
+			artists = append(artists, a.Profile.Name)
+		}
+	}
+	for _, a := range t.OtherArtists.Items {
+		if a.Profile.Name != "" {
+			artists = append(artists, a.Profile.Name)
+		}
+	}
+
+	uri := t.URI
+	if uri == "" {
+		uri = trackURI
+	}
+	return Track{
+		URI:        uri,
+		ID:         strings.TrimPrefix(uri, "spotify:track:"),
+		Name:       t.Name,
+		Artist:     strings.Join(artists, ", "),
+		Album:      t.AlbumOfTrack.Name,
+		CoverURL:   pickBestImage(t.AlbumOfTrack.CoverArt.Sources),
+		DurationMs: t.Duration.TotalMilliseconds,
+	}, nil
+}
+
 // GetAlbumTracks 拉取专辑曲目列表（用于专辑卡片与左栏专辑点开）。
 func (c *Client) GetAlbumTracks(ctx context.Context, albumURI string, offset, limit int) ([]Track, int, error) {
 	if limit <= 0 || limit > 100 {

@@ -16,6 +16,7 @@ type Messages struct {
 	NavQueue          string `json:"nav_queue"`
 	NavSettings       string `json:"nav_settings"`
 	SearchPlaceholder string `json:"search_placeholder"`
+	FilterPlaceholder string `json:"filter_placeholder"`
 	LibraryTitle      string `json:"library_title"`
 	FilterAll         string `json:"filter_all"`
 	FilterPlaylist    string `json:"filter_playlist"`
@@ -46,6 +47,14 @@ type Messages struct {
 	EngineStarting    string `json:"engine_starting"`
 	ShuffleLabel      string `json:"shuffle_label"`
 	RepeatLabel       string `json:"repeat_label"`
+	StateOn           string `json:"state_on"`
+	StateOff          string `json:"state_off"`
+	RepeatAll         string `json:"repeat_all"`
+	RepeatOne         string `json:"repeat_one"`
+	LikedToast        string `json:"liked_toast"`
+	UnlikedToast      string `json:"unliked_toast"`
+	QueuedToast       string `json:"queued_toast"`
+	HelpTitle         string `json:"help_title"`
 	SettingKeys       string `json:"setting_keys"`
 	HintBar           string `json:"hint_bar"`
 }

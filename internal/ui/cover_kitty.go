@@ -11,12 +11,12 @@ import (
 const kittyChunkSize = 4096
 
 // drawKittyCover 在指定终端 1-based 行列坐标处通过 Kitty Graphics Protocol 绘制高清封面。
-// 使用 q=2 静默模式抑制终端应答，避免干扰 Bubble Tea 标准输入事件循环。
-func drawKittyCover(img image.Image, row, col, cols, rows int) {
+// imageID 用于区分右栏大图（1）与底栏小图（2），避免彼此覆盖。
+func drawKittyCover(img image.Image, imageID, row, col, cols, rows int) {
 	if img == nil || cols <= 0 || rows <= 0 {
 		return
 	}
-	// 按常见终端单元格 1:2 比例采样为高清正方形像素图（例如 24列×12行 -> 240×240）。
+	// 按常见终端单元格 1:2 比例采样为高清正方形像素图。
 	pxW := cols * 10
 	pxH := rows * 20
 	if pxW > 320 {
@@ -33,8 +33,8 @@ func drawKittyCover(img image.Image, row, col, cols, rows int) {
 
 	encoded := base64.StdEncoding.EncodeToString(rgb)
 	var sb strings.Builder
-	// 保存光标 -> 清除旧图 -> 定位到目标左上角 -> 分片传输。
-	fmt.Fprintf(&sb, "\x1b7\x1b_Ga=d,d=A,q=2\x1b\\\x1b[%d;%dH", row, col)
+	// 保存光标 -> 删除同 ID 旧图 -> 定位到目标左上角 -> 分片传输。
+	fmt.Fprintf(&sb, "\x1b7\x1b_Ga=d,d=I,i=%d,q=2\x1b\\\x1b[%d;%dH", imageID, row, col)
 
 	for offset := 0; offset < len(encoded); offset += kittyChunkSize {
 		end := offset + kittyChunkSize
@@ -45,8 +45,8 @@ func drawKittyCover(img image.Image, row, col, cols, rows int) {
 		}
 		chunk := encoded[offset:end]
 		if offset == 0 {
-			fmt.Fprintf(&sb, "\x1b_Ga=T,f=24,s=%d,v=%d,c=%d,r=%d,q=2,m=%d;%s\x1b\\",
-				pxW, pxH, cols, rows, more, chunk)
+			fmt.Fprintf(&sb, "\x1b_Ga=T,f=24,i=%d,s=%d,v=%d,c=%d,r=%d,q=2,m=%d;%s\x1b\\",
+				imageID, pxW, pxH, cols, rows, more, chunk)
 		} else {
 			fmt.Fprintf(&sb, "\x1b_Gm=%d;%s\x1b\\", more, chunk)
 		}
@@ -58,4 +58,9 @@ func drawKittyCover(img image.Image, row, col, cols, rows int) {
 // clearKittyCover 清除终端中所有 Kitty 图形图层。
 func clearKittyCover() {
 	_, _ = os.Stdout.WriteString("\x1b_Ga=d,d=A,q=2\x1b\\")
+}
+
+// deleteKittyCoverByID 删除指定 ID 的 Kitty 图形图层。
+func deleteKittyCoverByID(imageID int) {
+	_, _ = os.Stdout.WriteString(fmt.Sprintf("\x1b_Ga=d,d=I,i=%d,q=2\x1b\\", imageID))
 }

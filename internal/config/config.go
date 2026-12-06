@@ -30,16 +30,24 @@ type Keybindings struct {
 	Quit        string `toml:"quit"`
 }
 
+// PlaybackState 记忆用户上次退出时的播放模式与音量偏好。
+type PlaybackState struct {
+	Shuffle    bool `toml:"shuffle"`
+	RepeatMode int  `toml:"repeat_mode"`
+	Volume     int  `toml:"volume"`
+}
+
 // Config 保存 lento 运行所需的目录、播放参数、封面模式与快捷键。
 type Config struct {
-	ConfigDir    string      `toml:"-"`
-	CacheDir     string      `toml:"-"`
-	DeviceName   string      `toml:"device_name"`
-	Bitrate      int         `toml:"bitrate"`
-	AudioBackend string      `toml:"audio_backend"`
-	CoverMode    string      `toml:"cover_mode"`
-	Language     string      `toml:"language"`
-	Keys         Keybindings `toml:"keybindings"`
+	ConfigDir    string        `toml:"-"`
+	CacheDir     string        `toml:"-"`
+	DeviceName   string        `toml:"device_name"`
+	Bitrate      int           `toml:"bitrate"`
+	AudioBackend string        `toml:"audio_backend"`
+	CoverMode    string        `toml:"cover_mode"`
+	Language     string        `toml:"language"`
+	Playback     PlaybackState `toml:"playback"`
+	Keys         Keybindings   `toml:"keybindings"`
 }
 
 // Default 返回基于 XDG 标准目录的默认配置，若 config.toml 存在则合并覆盖。
@@ -70,6 +78,11 @@ func Default() (*Config, error) {
 		AudioBackend: "pulseaudio",
 		CoverMode:    "auto",
 		Language:     "auto",
+		Playback: PlaybackState{
+			Shuffle:    false,
+			RepeatMode: 0,
+			Volume:     100,
+		},
 		Keys: Keybindings{
 			Search:      "ctrl+f",
 			PlayPause:   " ",
@@ -126,6 +139,12 @@ func (c *Config) normalize() {
 	}
 	if c.Language == "" {
 		c.Language = "auto"
+	}
+	if c.Playback.Volume < 0 || c.Playback.Volume > 100 {
+		c.Playback.Volume = 100
+	}
+	if c.Playback.RepeatMode < 0 || c.Playback.RepeatMode > 2 {
+		c.Playback.RepeatMode = 0
 	}
 	if c.Keys.Search == "" {
 		c.Keys.Search = "ctrl+f"

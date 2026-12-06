@@ -126,6 +126,16 @@ func (b *GoLibrespotBackend) Next(ctx context.Context) error {
 	return b.postJSON(ctx, "/player/next", map[string]any{})
 }
 
+// SkipTo 调用 POST /player/next 并指定 uri，保留原上下文队列跳播至目标曲目。
+func (b *GoLibrespotBackend) SkipTo(ctx context.Context, trackURI string) error {
+	if trackURI == "" {
+		return errors.New("trackURI 不能为空")
+	}
+	return b.postJSON(ctx, "/player/next", map[string]any{
+		"uri": trackURI,
+	})
+}
+
 // Prev 调用 POST /player/prev 切至上一首。
 func (b *GoLibrespotBackend) Prev(ctx context.Context) error {
 	return b.postJSON(ctx, "/player/prev", map[string]any{})
@@ -165,6 +175,23 @@ func (b *GoLibrespotBackend) SetShuffle(ctx context.Context, enabled bool) error
 func (b *GoLibrespotBackend) SetRepeat(ctx context.Context, enabled bool) error {
 	return b.postJSON(ctx, "/player/repeat_context", map[string]any{
 		"value": enabled,
+	})
+}
+
+// SetRepeatTrack 调用 POST /player/repeat_track 切换单曲循环。
+func (b *GoLibrespotBackend) SetRepeatTrack(ctx context.Context, enabled bool) error {
+	return b.postJSON(ctx, "/player/repeat_track", map[string]any{
+		"value": enabled,
+	})
+}
+
+// AddToQueue 调用 POST /player/add_to_queue 将曲目追加到待播队列。
+func (b *GoLibrespotBackend) AddToQueue(ctx context.Context, trackURI string) error {
+	if trackURI == "" {
+		return errors.New("trackURI 不能为空")
+	}
+	return b.postJSON(ctx, "/player/add_to_queue", map[string]any{
+		"uri": trackURI,
 	})
 }
 
@@ -330,7 +357,7 @@ func parseGoLibrespotEvent(raw []byte) (Event, bool) {
 		_ = json.Unmarshal(envelope.Data, &d)
 		ev.Shuffle = d.Value
 		return ev, true
-	case EventRepeatContext:
+	case EventRepeatContext, EventRepeatTrack:
 		var d struct {
 			Value bool `json:"value"`
 		}
@@ -478,6 +505,7 @@ zeroconf_enabled: false
 volume_steps: 100
 metadata:
   enabled: true
+  context_sweep: true
 server:
   enabled: true
   address: "127.0.0.1"

@@ -14,6 +14,7 @@ const (
 	EventVolume        EventType = "volume"
 	EventShuffle       EventType = "shuffle_context"
 	EventRepeatContext EventType = "repeat_context"
+	EventRepeatTrack   EventType = "repeat_track"
 	EventQueue         EventType = "queue"
 	EventError         EventType = "playback_error"
 )
@@ -58,6 +59,9 @@ type Backend interface {
 	// Next 跳至下一首。
 	Next(ctx context.Context) error
 
+	// SkipTo 跳播至当前上下文队列中指定的曲目 URI（保留原队列上下文）。
+	SkipTo(ctx context.Context, trackURI string) error
+
 	// Prev 跳至上一首或重播当前曲目。
 	Prev(ctx context.Context) error
 
@@ -72,6 +76,12 @@ type Backend interface {
 
 	// SetRepeat 切换上下文循环播放开关。
 	SetRepeat(ctx context.Context, enabled bool) error
+
+	// SetRepeatTrack 切换单曲循环播放开关。
+	SetRepeatTrack(ctx context.Context, enabled bool) error
+
+	// AddToQueue 将指定曲目 URI 追加到待播队列。
+	AddToQueue(ctx context.Context, trackURI string) error
 
 	// GetQueue 获取当前待播队列。
 	GetQueue(ctx context.Context) ([]QueueTrack, error)
