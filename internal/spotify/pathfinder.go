@@ -456,14 +456,6 @@ func (c *Client) GetArtistDetail(ctx context.Context, artistURI string) (*Artist
 				Profile struct {
 					Name string `json:"name"`
 				} `json:"profile"`
-				Visuals struct {
-					HeaderImage struct {
-						Sources []rawImage `json:"sources"`
-					} `json:"headerImage"`
-					AvatarImage struct {
-						Sources []rawImage `json:"sources"`
-					} `json:"avatarImage"`
-				} `json:"visuals"`
 				Discography struct {
 					TopTracks struct {
 						Items []struct {
@@ -505,14 +497,9 @@ func (c *Client) GetArtistDetail(ctx context.Context, artistURI string) (*Artist
 	}
 
 	au := resp.Data.ArtistUnion
-	bgURL := pickBestImage(au.Visuals.HeaderImage.Sources)
-	if bgURL == "" {
-		bgURL = pickBestImage(au.Visuals.AvatarImage.Sources)
-	}
 	detail := &ArtistDetail{
-		URI:           artistURI,
-		Name:          au.Profile.Name,
-		BackgroundURL: bgURL,
+		URI:  artistURI,
+		Name: au.Profile.Name,
 	}
 	for _, row := range au.Discography.TopTracks.Items {
 		if tr, ok := normalizeTrack(row.Track, ""); ok {

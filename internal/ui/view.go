@@ -176,7 +176,7 @@ func (m Model) renderMainPanel(w, h int) string {
 	case m.loading:
 		content = m.styles.muted.Render(m.msg.Loading)
 	case m.view == viewHome:
-		content, _ = m.layoutHomeGrid(0, 0, innerW, innerH)
+		content = m.renderHomeView(innerW, innerH)
 	case m.view == viewArtist:
 		content = m.renderArtistContent(innerW, innerH)
 	case m.view == viewQueue:

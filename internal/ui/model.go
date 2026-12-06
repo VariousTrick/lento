@@ -90,11 +90,9 @@ type Model struct {
 	libTop    int
 
 	// 主页卡片状态与封面缓存
-	homeSections      []spotify.HomeSection
-	homeCards         []spotify.HomeCard
-	homeCursor        int
-	homeCovers        map[string]image.Image
-	homeCoversLoading map[string]bool
+	homeSections []spotify.HomeSection
+	homeCards    []spotify.HomeCard
+	homeCursor   int
 
 	// 艺人详情页状态
 	artistDetail *spotify.ArtistDetail
@@ -149,8 +147,6 @@ type Model struct {
 	nowAudio         string
 	nowCoverURL      string
 	nowCoverImg      image.Image
-	nowArtistBgURL   string
-	nowArtistBgImg   image.Image
 	nowCoverArt      string
 	nowMiniCoverArt  string
 	coverProto       CoverProtocol
@@ -230,11 +226,6 @@ type coverLoadedMsg struct {
 	img image.Image
 }
 
-type homeCoverLoadedMsg struct {
-	url string
-	img image.Image
-}
-
 type artistLoadedMsg struct {
 	detail *spotify.ArtistDetail
 	err    error
@@ -248,18 +239,6 @@ type lyricsLoadedMsg struct {
 
 type localizedTrackMsg struct {
 	track spotify.Track
-}
-
-type artistBgLoadedMsg struct {
-	artistURI string
-	url       string
-	img       image.Image
-}
-
-type lyricsBgPreparedMsg struct {
-	key  string
-	img  *image.RGBA
-	w, h int
 }
 
 type lyricsTextPreparedMsg struct {
@@ -329,11 +308,9 @@ func NewModel(
 		view:              viewHome,
 		coverProto:        resolveCoverProtocol(cfg.CoverMode),
 		searchInput:       ti,
-		filterInput:       fi,
-		libAll:            []spotify.LibraryItem{liked},
-		homeCovers:        make(map[string]image.Image),
-		homeCoversLoading: make(map[string]bool),
-		likedMap:          make(map[string]bool),
+		filterInput:      fi,
+		libAll:           []spotify.LibraryItem{liked},
+		likedMap:         make(map[string]bool),
 		likedMetaMap:      make(map[string]bool),
 		loading:           true,
 		backendStarting:   true,
@@ -447,16 +424,6 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 			m.homeCards = append(m.homeCards, sec.Cards...)
 		}
 		m.homeCursor = 0
-		return m, tea.Batch(m.cmdFetchHomeCovers(msg.sections), m.scheduleGraphicRedraw())
-
-	case homeCoverLoadedMsg:
-		delete(m.homeCoversLoading, msg.url)
-		if msg.img != nil {
-			m.homeCovers[msg.url] = msg.img
-		}
-		if m.view == viewHome {
-			return m, m.scheduleGraphicRedraw()
-		}
 		return m, nil
 
 	case artistLoadedMsg:
@@ -595,7 +562,6 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.ensureTick()
 
 	case localizedTrackMsg:
-		var cmds []tea.Cmd
 		if msg.track.URI == m.nowURI {
 			m.nowName = msg.track.Name
 			if msg.track.Artist != "" {
@@ -604,10 +570,6 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 			if msg.track.ArtistURI != "" {
 				m.nowArtistURI = msg.track.ArtistURI
 				m.nowArtists = msg.track.Artists
-				// 仅在处于全屏歌词页且需要艺人模糊背景时才按需拉取艺人详情与图片。
-				if m.view == viewLyrics && m.cfg.LyricsBg == "artist" && m.nowArtistBgImg == nil {
-					cmds = append(cmds, m.cmdFetchArtistBg(m.nowArtistURI))
-				}
 			}
 			if msg.track.Album != "" {
 				m.nowAlbum = msg.track.Album
@@ -616,26 +578,6 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 				m.nowAlbumURI = msg.track.AlbumURI
 			}
 			m.syncMPRIS()
-		}
-		return m, tea.Batch(cmds...)
-
-	case artistBgLoadedMsg:
-		if msg.artistURI == m.nowArtistURI && msg.img != nil {
-			m.nowArtistBgURL = msg.url
-			m.nowArtistBgImg = msg.img
-			if m.view == viewLyrics {
-				return m, m.scheduleGraphicRedraw()
-			}
-		}
-		return m, nil
-
-	case lyricsBgPreparedMsg:
-		if msg.key == pendingLyricsBgKey {
-			pendingLyricsBgKey = ""
-		}
-		if m.view == viewLyrics && m.coverProto == ProtoKitty && msg.img != nil {
-			drawKittyRGBA(msg.img, lyricsBgKittyID, 1, 1, msg.w, msg.h, -1)
-			lastLyricsBgKey = msg.key
 		}
 		return m, nil
 
@@ -694,8 +636,6 @@ func (m *Model) applyPlayerEvent(ev player.Event) tea.Cmd {
 		m.nowArtist = ev.Artist
 		m.nowArtistURI = ""
 		m.nowArtists = nil
-		m.nowArtistBgURL = ""
-		m.nowArtistBgImg = nil
 		m.lastLyricsActive = -1
 		m.lyricsCursor = -1
 		m.nowAlbum = ev.Album

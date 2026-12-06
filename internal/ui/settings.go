@@ -10,7 +10,7 @@ import (
 	"lento/internal/i18n"
 )
 
-const settingsItemCount = 10
+const settingsItemCount = 8
 
 func (m *Model) cycleSetting(delta int) tea.Cmd {
 	switch m.settingCursor {
@@ -41,15 +41,10 @@ func (m *Model) cycleSetting(delta int) tea.Cmd {
 	case 4:
 		m.cfg.ShowTrackLiked = !m.cfg.ShowTrackLiked
 	case 5:
-		bgs := []string{"artist", "cover", "off"}
-		m.cfg.LyricsBg = nextOption(bgs, m.cfg.LyricsBg, delta)
-	case 6:
-		m.cfg.LyricsBgBlur = clamp(m.cfg.LyricsBgBlur+delta, 0, 10)
-	case 7:
 		m.cfg.LyricsPrevLines = clamp(m.cfg.LyricsPrevLines+delta, 0, 10)
-	case 8:
+	case 6:
 		m.cfg.LyricsNextLines = clamp(m.cfg.LyricsNextLines+delta, 0, 10)
-	case 9:
+	case 7:
 		// 退出登录：清除本地凭据并安全退出程序，下次启动重新授权或切换账号。
 		if m.tokenMgr != nil {
 			_ = m.tokenMgr.Logout()
@@ -89,16 +84,12 @@ func (m Model) renderSettingsContent(innerW, innerH int) string {
 	if m.cfg.ShowTrackLiked {
 		likedState = m.msg.StateOn
 	}
-	blurVal := fmt.Sprintf("%d / 10", m.cfg.LyricsBgBlur)
-	if m.settingEditing && m.settingCursor == 6 {
-		blurVal = m.settingInput + "_"
-	}
 	prevVal := fmt.Sprintf("%d", m.cfg.LyricsPrevLines)
-	if m.settingEditing && m.settingCursor == 7 {
+	if m.settingEditing && m.settingCursor == 5 {
 		prevVal = m.settingInput + "_"
 	}
 	nextVal := fmt.Sprintf("%d", m.cfg.LyricsNextLines)
-	if m.settingEditing && m.settingCursor == 8 {
+	if m.settingEditing && m.settingCursor == 6 {
 		nextVal = m.settingInput + "_"
 	}
 
@@ -111,8 +102,6 @@ func (m Model) renderSettingsContent(innerW, innerH int) string {
 		{m.msg.SettingBackend, m.cfg.AudioBackend},
 		{m.msg.SettingCover, fmt.Sprintf("%s (%s)", m.cfg.CoverMode, m.coverProto)},
 		{m.msg.SettingShowLiked, likedState},
-		{m.msg.SettingLyricsBg, m.cfg.LyricsBg},
-		{m.msg.SettingLyricsBgBlur, blurVal + "  (Enter/0-9)"},
 		{m.msg.SettingLyricsPrev, prevVal + "  (Enter/0-9)"},
 		{m.msg.SettingLyricsNext, nextVal + "  (Enter/0-9)"},
 		{m.msg.SettingAccount, m.msg.SettingLogoutAct},
@@ -124,7 +113,7 @@ func (m Model) renderSettingsContent(innerW, innerH int) string {
 	for i := start; i < end; i++ {
 		r := rows[i]
 		text := padRight(r.label, 24) + "◀ " + padRight(r.value, 32) + " ▶"
-		if i == 9 {
+		if i == 7 {
 			text = padRight(r.label, 24) + r.value
 		}
 		if i == m.settingCursor && m.focus == focusMain {
@@ -166,11 +155,9 @@ func (m Model) handleSettingNumberKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.settingInput != "" {
 			if n, err := strconv.Atoi(m.settingInput); err == nil {
 				n = clamp(n, 0, 10)
-				if m.settingCursor == 6 {
-					m.cfg.LyricsBgBlur = n
-				} else if m.settingCursor == 7 {
+				if m.settingCursor == 5 {
 					m.cfg.LyricsPrevLines = n
-				} else if m.settingCursor == 8 {
+				} else if m.settingCursor == 6 {
 					m.cfg.LyricsNextLines = n
 				}
 				if err := m.cfg.Save(); err != nil {

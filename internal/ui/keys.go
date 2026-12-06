@@ -28,7 +28,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if len(m.artistPicker) > 0 {
 		return m.handleArtistPickerKey(key)
 	}
-	if m.focus == focusMain && m.view == viewSettings && m.settingCursor >= 6 && m.settingCursor <= 8 && len(key) == 1 && key[0] >= '0' && key[0] <= '9' {
+	if m.focus == focusMain && m.view == viewSettings && (m.settingCursor == 5 || m.settingCursor == 6) && len(key) == 1 && key[0] >= '0' && key[0] <= '9' {
 		m.settingEditing = true
 		m.settingInput = key
 		return m, nil
@@ -117,7 +117,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.cmdLoadQueue(), m.scheduleGraphicRedraw())
 	case "3":
 		m.switchMainView(viewLyrics)
-		return m, tea.Batch(m.ensureLyricsLoaded(), m.ensureArtistBgLoaded(), m.scheduleGraphicRedraw())
+		return m, tea.Batch(m.ensureLyricsLoaded(), m.scheduleGraphicRedraw())
 	case "4":
 		m.switchMainView(viewSettings)
 		return m, m.scheduleGraphicRedraw()
@@ -127,7 +127,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.scheduleGraphicRedraw()
 		}
 		m.switchMainView(viewLyrics)
-		return m, tea.Batch(m.ensureLyricsLoaded(), m.ensureArtistBgLoaded(), m.scheduleGraphicRedraw())
+		return m, tea.Batch(m.ensureLyricsLoaded(), m.scheduleGraphicRedraw())
 	case "tab":
 		if m.focus == focusLibrary {
 			m.focus = focusMain
@@ -448,7 +448,7 @@ func (m Model) handleEnter() (tea.Model, tea.Cmd) {
 		return m, m.cmdLoadCollection(card.Title, card.URI, card.Kind, 0)
 
 	case viewSettings:
-		if m.settingCursor >= 6 && m.settingCursor <= 8 {
+		if m.settingCursor == 5 || m.settingCursor == 6 {
 			m.settingEditing = true
 			m.settingInput = ""
 			return m, nil

@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"image"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -9,52 +8,38 @@ import (
 	"lento/internal/spotify"
 )
 
-const (
-	homeKittyBaseID = 100
-	homeKittyMaxID  = 160
-)
-
-type homePlacement struct {
-	cardURL string
-	row     int // 1-based 终端行
-	col     int // 1-based 终端列
-	cols    int
-	rows    int
-}
-
-// layoutHomeGrid 计算主页“左侧分组清单 + 右侧高清预览区”的文本排版与当前选中项封面坐标。
-func (m Model) layoutHomeGrid(startCol, startRow, innerW, innerH int) (string, []homePlacement) {
+// renderHomeView 渲染无封面纯文字主页：上方双列对齐分组清单 + 底部完整简介详情卡。
+func (m Model) renderHomeView(innerW, innerH int) string {
 	if len(m.homeSections) == 0 {
-		return m.styles.muted.Render(m.msg.Loading), nil
+		return m.styles.muted.Render(m.msg.Loading)
 	}
 
-	showPreview := innerW >= 66
-	listW := innerW
-	previewW := 0
-	if showPreview {
-		listW = maxInt(30, innerW*56/100)
-		previewW = maxInt(24, innerW-listW-3)
+	const detailH = 5 // 分隔线(1) + 标题行(1) + 完整简介(2) + 操作提示(1)
+	listH := maxInt(4, innerH-detailH)
+	showDescCol := innerW >= 56
+	titleW := innerW
+	descW := 0
+	if showDescCol {
+		titleW = clamp(innerW*34/100, 24, 38)
+		descW = maxInt(16, innerW-titleW-2)
 	}
 
-	type listLine struct {
-		text string
-	}
-	var lines []listLine
+	var listLines []string
 	cursorLine := 0
 	globalIdx := 0
-
 	selectedSecTitle := ""
 	var selectedCard spotify.HomeCard
 	hasSelected := false
 
 	for sIdx, sec := range m.homeSections {
+		if len(sec.Cards) == 0 {
+			continue
+		}
 		if sIdx > 0 {
-			lines = append(lines, listLine{text: ""})
+			listLines = append(listLines, "")
 		}
 		if sec.Title != "" {
-			lines = append(lines, listLine{
-				text: m.styles.title.Render("▎ " + truncateWidth(sec.Title, listW-2)),
-			})
+			listLines = append(listLines, m.styles.title.Render("▎ "+truncateWidth(sec.Title, innerW-2)))
 		}
 		for _, c := range sec.Cards {
 			isFocused := m.focus == focusMain && globalIdx == m.homeCursor
@@ -62,149 +47,78 @@ func (m Model) layoutHomeGrid(startCol, startRow, innerW, innerH int) (string, [
 				selectedSecTitle = sec.Title
 				selectedCard = c
 				hasSelected = true
-				cursorLine = len(lines)
+				cursorLine = len(listLines)
 			}
 
 			prefix := "  "
 			if isFocused {
 				prefix = "▶ "
 			}
-			rowStr := padRight(prefix+c.Title, listW)
-			if isFocused {
-				lines = append(lines, listLine{text: m.styles.selectedRow.Render(rowStr)})
-			} else if globalIdx == m.homeCursor {
-				lines = append(lines, listLine{text: m.styles.playingText.Render(rowStr)})
+			leftText := padRight(prefix+c.Title, titleW)
+			if showDescCol {
+				rightText := padRight(c.Subtitle, descW)
+				fullRow := leftText + "  " + rightText
+				switch {
+				case isFocused:
+					listLines = append(listLines, m.styles.selectedRow.Render(fullRow))
+				case globalIdx == m.homeCursor:
+					listLines = append(listLines, m.styles.playingText.Render(leftText)+"  "+m.styles.muted.Render(rightText))
+				default:
+					listLines = append(listLines, m.styles.subtitle.Render(leftText)+"  "+m.styles.muted.Render(rightText))
+				}
 			} else {
-				lines = append(lines, listLine{text: m.styles.subtitle.Render(rowStr)})
+				switch {
+				case isFocused:
+					listLines = append(listLines, m.styles.selectedRow.Render(leftText))
+				case globalIdx == m.homeCursor:
+					listLines = append(listLines, m.styles.playingText.Render(leftText))
+				default:
+					listLines = append(listLines, m.styles.subtitle.Render(leftText))
+				}
 			}
 			globalIdx++
 		}
 	}
 
-	totalLines := len(lines)
 	viewStart := 0
-	if totalLines > innerH {
-		viewStart = clamp(cursorLine-innerH/2, 0, totalLines-innerH)
+	if len(listLines) > listH {
+		viewStart = clamp(cursorLine-listH/2, 0, len(listLines)-listH)
 	}
-	var leftCol []string
-	for i := viewStart; i < totalLines && len(leftCol) < innerH; i++ {
-		leftCol = append(leftCol, lines[i].text)
+	var visible []string
+	for i := viewStart; i < len(listLines) && len(visible) < listH; i++ {
+		visible = append(visible, listLines[i])
 	}
-	for len(leftCol) < innerH {
-		leftCol = append(leftCol, strings.Repeat(" ", listW))
-	}
-
-	if !showPreview || !hasSelected {
-		return strings.Join(leftCol, "\n"), nil
+	for len(visible) < listH {
+		visible = append(visible, "")
 	}
 
-	// 右侧高清预览区：单张大图 + 完整标题与简介（不截断）
-	const covCols, covRows = 24, 12
-	var rightLines []string
-	var placements []homePlacement
-
-	coverCol := startCol + listW + 3 + maxInt(0, (previewW-covCols)/2)
-	coverRow := startRow + 1
-
-	if m.coverProto == ProtoHalfBlock {
-		if img := m.homeCovers[selectedCard.CoverURL]; img != nil {
-			pad := strings.Repeat(" ", maxInt(0, (previewW-covCols)/2))
-			for _, ln := range strings.Split(encodeHalfBlock(img, covCols, covRows), "\n") {
-				rightLines = append(rightLines, pad+ln)
-			}
-		} else {
-			rightLines = append(rightLines, strings.Split(emptyPlaceholder(covCols, covRows), "\n")...)
-		}
-	} else {
-		rightLines = append(rightLines, strings.Split(emptyPlaceholder(covCols, covRows), "\n")...)
-		if selectedCard.CoverURL != "" {
-			placements = append(placements, homePlacement{
-				cardURL: selectedCard.CoverURL,
-				row:     coverRow,
-				col:     coverCol,
-				cols:    covCols,
-				rows:    covRows,
-			})
-		}
+	if !hasSelected {
+		return strings.Join(visible, "\n")
 	}
 
-	rightLines = append(rightLines, "")
+	// 底部详情预览区：完整展示当前选中歌单的全称与多行简介，不被表格列宽截断。
+	var detail []string
+	detail = append(detail, m.styles.muted.Render(strings.Repeat("─", innerW)))
+
+	head := m.styles.title.Render(truncateWidth(selectedCard.Title, innerW-20))
 	if selectedSecTitle != "" {
-		rightLines = append(rightLines, m.styles.playingText.Render(truncateWidth(selectedSecTitle, previewW)))
+		head = m.styles.playingText.Render(truncateWidth(selectedSecTitle, 20)) + m.styles.muted.Render(" · ") + head
 	}
-	titleBox := lipgloss.NewStyle().Width(previewW).Render(m.styles.title.Render(selectedCard.Title))
-	rightLines = append(rightLines, strings.Split(titleBox, "\n")...)
-	if selectedCard.Subtitle != "" {
-		rightLines = append(rightLines, "")
-		subBox := lipgloss.NewStyle().Width(previewW).Render(m.styles.subtitle.Render(selectedCard.Subtitle))
-		rightLines = append(rightLines, strings.Split(subBox, "\n")...)
-	}
-	rightLines = append(rightLines, "")
-	rightLines = append(rightLines, m.styles.muted.Render(truncateWidth(m.msg.HomePreviewHint, previewW)))
+	detail = append(detail, head)
 
-	// 在空出首行对齐 coverRow = startRow + 1 后填充到 innerH
-	paddedRight := append([]string{""}, rightLines...)
-	for len(paddedRight) < innerH {
-		paddedRight = append(paddedRight, "")
+	subText := selectedCard.Subtitle
+	if subText == "" {
+		subText = selectedCard.URI
 	}
-	if len(paddedRight) > innerH {
-		paddedRight = paddedRight[:innerH]
+	subWrapped := lipgloss.NewStyle().Width(innerW).MaxHeight(2).Render(m.styles.subtitle.Render(subText))
+	subLines := strings.Split(subWrapped, "\n")
+	detail = append(detail, subLines...)
+	for len(detail) < detailH-1 {
+		detail = append(detail, "")
 	}
+	detail = append(detail, m.styles.muted.Render(truncateWidth(m.msg.HomePreviewHint, innerW)))
 
-	leftBlock := lipgloss.NewStyle().Width(listW).Render(strings.Join(leftCol, "\n"))
-	sepCol := strings.Repeat(" │ \n", innerH)
-	sepCol = strings.TrimSuffix(sepCol, "\n")
-	sepBlock := m.styles.muted.Render(sepCol)
-	rightBlock := lipgloss.NewStyle().Width(previewW).Render(strings.Join(paddedRight, "\n"))
-
-	return lipgloss.JoinHorizontal(lipgloss.Top, leftBlock, sepBlock, rightBlock), placements
-}
-
-var lastDrawnHome []homePlacement
-
-func sameHomePlacements(a, b []homePlacement, covers map[string]image.Image) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-		if covers[a[i].cardURL] == nil {
-			return false
-		}
-	}
-	return true
-}
-
-// drawHomeCoverGraphics 仅绘制当前主页选中项的高清预览大封面（Kitty imageID=100）。
-func (m Model) drawHomeCoverGraphics(visible []homePlacement) {
-	if m.coverProto == ProtoHalfBlock {
-		return
-	}
-	if m.coverProto == ProtoKitty && sameHomePlacements(lastDrawnHome, visible, m.homeCovers) {
-		return
-	}
-	if m.coverProto == ProtoKitty {
-		deleteKittyCoverRange(homeKittyBaseID, homeKittyMaxID)
-	}
-	for idx, p := range visible {
-		if idx > homeKittyMaxID-homeKittyBaseID {
-			break
-		}
-		img := m.homeCovers[p.cardURL]
-		if img == nil {
-			continue
-		}
-		if m.coverProto == ProtoKitty {
-			drawKittyCover(img, homeKittyBaseID+idx, p.row, p.col, p.cols, p.rows)
-		} else if m.coverProto == ProtoSixel {
-			drawSixelCover(img, p.row, p.col, p.cols, p.rows)
-		}
-	}
-	if m.coverProto == ProtoKitty {
-		lastDrawnHome = append([]homePlacement(nil), visible...)
-	}
+	return strings.Join(append(visible, detail...), "\n")
 }
 
 // jumpHomeSection 在主页分组清单中按分组快速跳转到上一组或下一组首项。
@@ -215,7 +129,7 @@ func (m *Model) jumpHomeSection(delta int) {
 	var starts []int
 	idx := 0
 	curSec := 0
-	for sIdx, sec := range m.homeSections {
+	for _, sec := range m.homeSections {
 		if len(sec.Cards) == 0 {
 			continue
 		}
@@ -224,30 +138,10 @@ func (m *Model) jumpHomeSection(delta int) {
 			curSec = len(starts) - 1
 		}
 		idx += len(sec.Cards)
-		_ = sIdx
 	}
 	if len(starts) == 0 {
 		return
 	}
 	target := clamp(curSec+delta, 0, len(starts)-1)
 	m.homeCursor = starts[target]
-}
-
-// collectMissingHomeCoverURLs 收集尚未加载或缓存的新主页封面 URL。
-func collectMissingHomeCoverURLs(sections []spotify.HomeSection, cache map[string]image.Image, loading map[string]bool) []string {
-	var urls []string
-	seen := make(map[string]bool)
-	for _, sec := range sections {
-		for _, c := range sec.Cards {
-			if c.CoverURL == "" || seen[c.CoverURL] {
-				continue
-			}
-			if cache[c.CoverURL] != nil || loading[c.CoverURL] {
-				continue
-			}
-			seen[c.CoverURL] = true
-			urls = append(urls, c.CoverURL)
-		}
-	}
-	return urls
 }

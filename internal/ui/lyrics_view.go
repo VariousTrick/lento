@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"image"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -12,15 +11,12 @@ import (
 )
 
 const (
-	lyricsBgKittyID    = 10
 	lyricsTextKittyID  = 11
 	lyricsCoverKittyID = 1
 )
 
 var (
-	lastLyricsBgKey      string
 	lastLyricsTextKey    string
-	pendingLyricsBgKey   string
 	pendingLyricsTextKey string
 )
 
@@ -250,15 +246,12 @@ func (m Model) renderLyricsFallbackLines(colW, totalH int) []string {
 	return strings.Split(centered, "\n")
 }
 
-// drawLyricsGraphics 在全屏歌词页绘制左侧大封面，并把背景模糊与大字光栅化派发到后台协程执行。
+// drawLyricsGraphics 在全屏歌词页绘制左侧大封面与右侧大字歌词图层（后台异步光栅化）。
 func (m Model) drawLyricsGraphics() tea.Cmd {
 	lay := m.computeLyricsLayout(m.width, m.height)
 
 	var cmds []tea.Cmd
 	if m.coverProto == ProtoKitty {
-		if cmd := m.drawLyricsBgKitty(); cmd != nil {
-			cmds = append(cmds, cmd)
-		}
 		if cmd := m.drawLyricsTextKitty(lay); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
@@ -274,65 +267,6 @@ func (m Model) drawLyricsGraphics() tea.Cmd {
 		deleteKittyCoverByID(lyricsCoverKittyID)
 	}
 	return tea.Batch(cmds...)
-}
-
-func (m Model) pickLyricsBgSource() (image.Image, string) {
-	switch m.cfg.LyricsBg {
-	case "off":
-		return nil, "off"
-	case "cover":
-		if m.nowCoverImg != nil {
-			return m.nowCoverImg, "cover:" + m.nowCoverURL
-		}
-		return nil, "off"
-	default: // "artist" 优先使用艺人图，未获取到时自动平滑回退到专辑封面
-		if m.nowArtistBgImg != nil {
-			return m.nowArtistBgImg, "artist:" + m.nowArtistBgURL
-		}
-		if m.nowCoverImg != nil {
-			return m.nowCoverImg, "fallback-cover:" + m.nowCoverURL
-		}
-		return nil, "off"
-	}
-}
-
-func (m Model) drawLyricsBgKitty() tea.Cmd {
-	src, srcKey := m.pickLyricsBgSource()
-	if src == nil {
-		if lastLyricsBgKey != "" {
-			deleteKittyCoverByID(lyricsBgKittyID)
-			lastLyricsBgKey = ""
-		}
-		pendingLyricsBgKey = ""
-		return nil
-	}
-	key := fmt.Sprintf("%s:%dx%d:b%d", srcKey, m.width, m.height, m.cfg.LyricsBgBlur)
-	if key == lastLyricsBgKey || key == pendingLyricsBgKey {
-		return nil
-	}
-	pendingLyricsBgKey = key
-	w, h, blur := m.width, m.height, m.cfg.LyricsBgBlur
-	cw, ch := terminalCellPixelSize(w, h)
-	winPxW := float64(maxInt(1, w)) * cw
-	winPxH := float64(maxInt(1, h)) * ch
-	// 严格保持画布宽高比与当前终端真实物理像素宽高比一致，仅按单一比例系数等比限幅。
-	scale := 1.0
-	if winPxW > 1440 {
-		if s := 1440.0 / winPxW; s < scale {
-			scale = s
-		}
-	}
-	if winPxH > 900 {
-		if s := 900.0 / winPxH; s < scale {
-			scale = s
-		}
-	}
-	bgW := maxInt(160, int(winPxW*scale+0.5))
-	bgH := maxInt(90, int(winPxH*scale+0.5))
-	return func() tea.Msg {
-		blurred := buildBlurredBackdrop(src, bgW, bgH, blur)
-		return lyricsBgPreparedMsg{key: key, img: blurred, w: w, h: h}
-	}
 }
 
 func (m Model) drawLyricsTextKitty(lay lyricsLayout) tea.Cmd {
@@ -387,14 +321,9 @@ func (m Model) drawLyricsTextKitty(lay lyricsLayout) tea.Cmd {
 }
 
 func clearLyricsKittyLayers() {
-	if lastLyricsBgKey != "" {
-		deleteKittyCoverByID(lyricsBgKittyID)
-		lastLyricsBgKey = ""
-	}
 	if lastLyricsTextKey != "" {
 		deleteKittyCoverByID(lyricsTextKittyID)
 		lastLyricsTextKey = ""
 	}
-	pendingLyricsBgKey = ""
 	pendingLyricsTextKey = ""
 }

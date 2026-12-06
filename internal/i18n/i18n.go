@@ -48,11 +48,9 @@ type Messages struct {
 	SettingBackend    string `json:"setting_backend"`
 	SettingCover      string `json:"setting_cover"`
 	SettingShowLiked  string `json:"setting_show_liked"`
-	SettingLyricsBg     string `json:"setting_lyrics_bg"`
-	SettingLyricsBgBlur string `json:"setting_lyrics_bg_blur"`
-	SettingLyricsPrev   string `json:"setting_lyrics_prev"`
-	SettingLyricsNext  string `json:"setting_lyrics_next"`
-	SettingAccount     string `json:"setting_account"`
+	SettingLyricsPrev string `json:"setting_lyrics_prev"`
+	SettingLyricsNext string `json:"setting_lyrics_next"`
+	SettingAccount    string `json:"setting_account"`
 	SettingLogoutAct  string `json:"setting_logout_action"`
 	EngineStarting    string `json:"engine_starting"`
 	ShuffleLabel      string `json:"shuffle_label"`

@@ -2,27 +2,12 @@ package ui
 
 import (
 	"fmt"
-	"image"
-	"image/color"
 	"testing"
 
 	"lento/internal/config"
 	"lento/internal/i18n"
 	"lento/internal/spotify"
 )
-
-func BenchmarkBuildBlurredBackdrop_1280x720(b *testing.B) {
-	src := image.NewRGBA(image.Rect(0, 0, 640, 640))
-	for y := 0; y < 640; y++ {
-		for x := 0; x < 640; x++ {
-			src.SetRGBA(x, y, color.RGBA{R: uint8(x % 255), G: uint8(y % 255), B: 140, A: 255})
-		}
-	}
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		_ = buildBlurredBackdrop(src, 1280, 720, 4)
-	}
-}
 
 func BenchmarkRenderLyricsLinesRGBA(b *testing.B) {
 	if getLyricsFont() == nil {

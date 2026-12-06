@@ -47,8 +47,6 @@ type Config struct {
 	CoverMode      string        `toml:"cover_mode"`
 	Language       string        `toml:"language"`
 	ShowTrackLiked  bool          `toml:"show_track_liked"`
-	LyricsBg        string        `toml:"lyrics_bg"`
-	LyricsBgBlur    int           `toml:"lyrics_bg_blur"`
 	LyricsPrevLines int           `toml:"lyrics_prev_lines"`
 	LyricsNextLines int           `toml:"lyrics_next_lines"`
 	Playback        PlaybackState `toml:"playback"`
@@ -83,8 +81,6 @@ func Default() (*Config, error) {
 		AudioBackend: "pulseaudio",
 		CoverMode:       "auto",
 		Language:        "auto",
-		LyricsBg:        "artist",
-		LyricsBgBlur:    6,
 		LyricsPrevLines: 1,
 		LyricsNextLines: 2,
 		Playback: PlaybackState{
@@ -148,14 +144,6 @@ func (c *Config) normalize() {
 	}
 	if c.Language == "" {
 		c.Language = "auto"
-	}
-	if c.LyricsBg != "artist" && c.LyricsBg != "cover" && c.LyricsBg != "off" {
-		c.LyricsBg = "artist"
-	}
-	if c.LyricsBgBlur < 0 {
-		c.LyricsBgBlur = 0
-	} else if c.LyricsBgBlur > 10 {
-		c.LyricsBgBlur = 10
 	}
 	if c.LyricsPrevLines < 0 {
 		c.LyricsPrevLines = 0

@@ -62,11 +62,10 @@ type HomeCard struct {
 
 // ArtistDetail 表示艺人详情页（热门歌曲与专辑作品）。
 type ArtistDetail struct {
-	URI           string
-	Name          string
-	BackgroundURL string
-	TopTracks     []Track
-	Albums        []LibraryItem
+	URI       string
+	Name      string
+	TopTracks []Track
+	Albums    []LibraryItem
 }
 
 // HomeSection 表示主页中的一个推荐分组栏（例如每日推荐、热门合辑）。

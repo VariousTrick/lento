@@ -35,8 +35,6 @@
   "setting_backend": "Audio Backend",
   "setting_cover": "Cover Protocol",
   "setting_show_liked": "Show Liked in List",
-  "setting_lyrics_bg": "Lyrics Blur Background",
-  "setting_lyrics_bg_blur": "Lyrics Bg Blur Level",
   "setting_lyrics_prev": "Lyrics Previous Lines",
   "setting_lyrics_next": "Lyrics Next Lines",
   "setting_account": "Account (Logout / Switch)",

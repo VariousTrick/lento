@@ -237,30 +237,6 @@ func (m Model) cmdFetchCover(url string) tea.Cmd {
 	}
 }
 
-func (m Model) ensureArtistBgLoaded() tea.Cmd {
-	if m.cfg.LyricsBg != "artist" || m.nowArtistURI == "" || m.nowArtistBgImg != nil {
-		return nil
-	}
-	return m.cmdFetchArtistBg(m.nowArtistURI)
-}
-
-func (m Model) cmdFetchArtistBg(artistURI string) tea.Cmd {
-	if !strings.HasPrefix(artistURI, "spotify:artist:") {
-		return nil
-	}
-	return func() tea.Msg {
-		detail, err := m.data.GetArtistDetail(m.ctx, artistURI)
-		if err != nil || detail == nil || detail.BackgroundURL == "" {
-			return nil
-		}
-		img, err := fetchCoverImage(m.ctx, detail.BackgroundURL)
-		if err != nil {
-			return nil
-		}
-		return artistBgLoadedMsg{artistURI: artistURI, url: detail.BackgroundURL, img: img}
-	}
-}
-
 func (m Model) cmdFetchLocalizedTrack(trackURI string) tea.Cmd {
 	if !strings.HasPrefix(trackURI, "spotify:track:") {
 		return nil
@@ -544,24 +520,4 @@ func (m Model) handleOpenTrackAlbum() (tea.Model, tea.Cmd) {
 		tracks, total, err := m.data.GetAlbumTracks(m.ctx, tr.AlbumURI, 0, 100)
 		return tracksLoadedMsg{title: tr.Album, contextURI: tr.AlbumURI, kind: spotify.KindAlbum, offset: 0, total: total, tracks: tracks, err: err}
 	}
-}
-
-func (m *Model) cmdFetchHomeCovers(sections []spotify.HomeSection) tea.Cmd {
-	urls := collectMissingHomeCoverURLs(sections, m.homeCovers, m.homeCoversLoading)
-	if len(urls) == 0 {
-		return nil
-	}
-	cmds := make([]tea.Cmd, 0, len(urls))
-	for _, u := range urls {
-		coverURL := u
-		m.homeCoversLoading[coverURL] = true
-		cmds = append(cmds, func() tea.Msg {
-			img, err := fetchCoverImage(m.ctx, coverURL)
-			if err != nil {
-				return homeCoverLoadedMsg{url: coverURL}
-			}
-			return homeCoverLoadedMsg{url: coverURL, img: img}
-		})
-	}
-	return tea.Batch(cmds...)
 }
