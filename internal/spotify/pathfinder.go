@@ -4,9 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 )
+
+var htmlTagPattern = regexp.MustCompile(`<[^>]+>`)
+
+func stripHTMLTags(s string) string {
+	cleaned := htmlTagPattern.ReplaceAllString(s, "")
+	return strings.TrimSpace(cleaned)
+}
 
 // GetProfile 获取当前账号的 username 与显示名称。
 func (c *Client) GetProfile(ctx context.Context) (*Profile, error) {
@@ -383,7 +391,7 @@ func (c *Client) GetHomeSections(ctx context.Context) ([]HomeSection, error) {
 				if !strings.HasPrefix(d.URI, "spotify:playlist:") {
 					continue
 				}
-				sub := strings.TrimSpace(d.Description)
+				sub := stripHTMLTags(d.Description)
 				// 无描述时仅显示非 Spotify 官方的个人创建者名称，避免满屏重复 "Spotify"。
 				if sub == "" && d.OwnerV2.Data.Name != "" && d.OwnerV2.Data.Name != "Spotify" {
 					sub = d.OwnerV2.Data.Name

@@ -97,7 +97,7 @@ func (m Model) renderLibraryPanel(w, h int) string {
 
 	items := m.filteredLibrary()
 	maxRows := maxInt(1, innerH-len(lines))
-	start := scrollOffset(m.libCursor, maxRows, len(items))
+	start := clamp(m.libTop, 0, maxInt(0, len(items)-maxRows))
 	for i := start; i < len(items) && i < start+maxRows; i++ {
 		it := items[i]
 		prefix := "♫ "
@@ -224,7 +224,7 @@ func (m Model) renderQueueContent(innerW, innerH int) string {
 	}
 
 	maxRows := maxInt(1, innerH-len(lines))
-	start := scrollOffset(m.queueCursor, maxRows, len(m.queue))
+	start := clamp(m.queueTop, 0, maxInt(0, len(m.queue)-maxRows))
 	for i := start; i < len(m.queue) && i < start+maxRows; i++ {
 		q := m.queue[i]
 		row := padRight(fmt.Sprintf("%2d", i+1), 4) +
@@ -277,7 +277,7 @@ func (m Model) renderTrackTable(innerW, innerH int) string {
 	lines = append(lines, m.styles.muted.Render(strings.Repeat("─", innerW)))
 
 	maxRows := maxInt(1, innerH-len(lines))
-	start := scrollOffset(m.trackCursor, maxRows, len(m.tracks))
+	start := clamp(m.trackTop, 0, maxInt(0, len(m.tracks)-maxRows))
 	for i := start; i < len(m.tracks) && i < start+maxRows; i++ {
 		tr := m.tracks[i]
 		idxText := fmt.Sprintf("%2d", i+1)
@@ -348,37 +348,38 @@ func (m Model) renderNowPlayingPanel(w, h int) string {
 
 func (m Model) renderFooter() string {
 	innerW := maxInt(20, m.width-4)
-	playIcon := "▶"
+	icon := "❚❚"
 	if m.playing {
-		playIcon = "❚❚"
+		icon = "▶"
 	}
 
 	leftText := m.msg.EmptyPlaying
-	if m.nowName != "" {
-		leftText = fmt.Sprintf("▶ %s - %s", m.nowName, m.nowArtist)
+	if m.backendStarting {
+		leftText = m.msg.EngineStarting
+	} else if m.nowName != "" {
+		leftText = fmt.Sprintf("%s %s - %s", icon, m.nowName, m.nowArtist)
 	}
 
-	shuf := "🔀"
+	var statusParts []string
 	if m.shuffle {
-		shuf = m.styles.playingText.Render("🔀")
+		statusParts = append(statusParts, m.styles.playingText.Render("["+m.msg.ShuffleLabel+"]"))
 	}
-	rep := "🔁"
 	if m.repeat {
-		rep = m.styles.playingText.Render("🔁")
+		statusParts = append(statusParts, m.styles.playingText.Render("["+m.msg.RepeatLabel+"]"))
 	}
-	controls := fmt.Sprintf("%s  ⏮   %s   ⏭  %s", shuf, m.styles.playingText.Render(playIcon), rep)
-
-	rightText := fmt.Sprintf("Vol %d%%", m.volume)
+	volStr := fmt.Sprintf("Vol %d%%", m.volume)
 	if m.statusErr != "" {
-		rightText = truncateWidth("Err: "+m.statusErr, 26)
+		volStr = truncateWidth("Err: "+m.statusErr, 26)
 	}
+	statusParts = append(statusParts, m.styles.subtitle.Render(volStr))
+	rightText := strings.Join(statusParts, " ")
 
-	sideW := maxInt(10, (innerW-lipgloss.Width(controls)-4)/2)
-	leftCol := padRight(leftText, sideW)
-	rightCol := padRight(rightText, sideW)
-	line1 := m.styles.title.Render(leftCol) + "  " + controls + "  " + m.styles.subtitle.Render(rightCol)
+	leftMax := maxInt(10, innerW-lipgloss.Width(rightText)-2)
+	leftCol := truncateWidth(leftText, leftMax)
+	gap := maxInt(1, innerW-lipgloss.Width(leftCol)-lipgloss.Width(rightText))
+	line1 := m.styles.title.Render(leftCol) + strings.Repeat(" ", gap) + rightText
 
-	barW := maxInt(16, innerW-16)
+	barW := maxInt(16, innerW-18)
 	fill := 0
 	if m.durationMs > 0 {
 		fill = int(m.posMs * int64(barW) / m.durationMs)

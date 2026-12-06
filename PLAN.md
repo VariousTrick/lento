@@ -21,7 +21,16 @@
 - [x] 重构透明顶/底栏（去遮罩）、无框滚动主页、队列视图、右栏 `Next Up` 预览、鼠标交互、`Ctrl+F`+`/` 双搜键与 `[3] 设置` 页（`config.toml` 持久化）
 - [ ] 实机运行 `/tmp/lento` 验收高清封面、分页加载、鼠标操作与设置页手感
 
-## Step 3：视觉增强与收尾打包
-- [ ] 接入 24-bit TrueColor 半块字符专辑封面渲染
-- [ ] 接入实时高亮滚动歌词与 LRCLIB 兜底
+## Step 2.5：核心体验打磨（已完成开发，待实机确认后提交）
+- [x] 秒开启动优化：在 `credentials.json` 缓存 `username`，先秒开 TUI 再于后台异步拉起 `go-librespot`
+- [x] 修复列表视口 `scrollTop` 状态管理，向上翻页不再粘底
+- [x] 实现页面浏览历史栈（`Esc` / `Backspace` 返回上一页并恢复位置）
+- [x] 取消鼠标捕获、精简底栏按钮、清洗主页描述中的 HTML `<a>` 标签
+- [x] 设置页增加“退出登录 / 切换账号”功能
+- [x] 实机运行 `/tmp/lento` 验证秒开速度、向上翻页、返回栈与切账号流程
+
+## Step 3：功能与视觉进阶（暂不做智能随机）
+- [ ] 主页卡片接入 Kitty / Sixel 高清小封面
+- [ ] 新增艺人详情页（热门曲目 + 专辑）与 `a` 键加入待播队列
+- [ ] 独立全屏同步歌词界面（接 `color-lyrics` 与 LRCLIB 兜底）
 - [ ] 补齐 `README.md`、`DEVELOPMENT.md`、`KEYBINDINGS.md` 与桌面 `.desktop` + `assets/lento.svg` 安装配置

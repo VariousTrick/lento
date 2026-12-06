@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"strings"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"lento/internal/i18n"
 )
 
-const settingsItemCount = 4
+const settingsItemCount = 5
 
-func (m *Model) cycleSetting(delta int) {
+func (m *Model) cycleSetting(delta int) tea.Cmd {
 	switch m.settingCursor {
 	case 0:
 		langs := []string{"auto", "zh-CN", "en"}
@@ -35,13 +37,23 @@ func (m *Model) cycleSetting(delta int) {
 		m.cfg.CoverMode = nextOption(modes, m.cfg.CoverMode, delta)
 		m.coverProto = resolveCoverProtocol(m.cfg.CoverMode)
 		m.refreshCoverRender()
+	case 4:
+		// 退出登录：清除本地凭据并安全退出程序，下次启动重新授权或切换账号。
+		if m.tokenMgr != nil {
+			_ = m.tokenMgr.Logout()
+		}
+		if m.coverProto == ProtoKitty {
+			clearKittyCover()
+		}
+		return tea.Quit
 	}
 
 	if err := m.cfg.Save(); err != nil {
 		m.statusErr = err.Error()
-		return
+		return nil
 	}
 	m.settingNotice = m.msg.SettingsSaved
+	return nil
 }
 
 func nextOption(opts []string, current string, delta int) string {
@@ -69,10 +81,14 @@ func (m Model) renderSettingsContent(innerW int) string {
 		{m.msg.SettingBitrate, fmt.Sprintf("%d kbps", m.cfg.Bitrate)},
 		{m.msg.SettingBackend, m.cfg.AudioBackend},
 		{m.msg.SettingCover, fmt.Sprintf("%s (%s)", m.cfg.CoverMode, m.coverProto)},
+		{m.msg.SettingAccount, m.msg.SettingLogoutAct},
 	}
 
 	for i, r := range rows {
-		text := padRight(r.label, 22) + "◀ " + padRight(r.value, 24) + " ▶"
+		text := padRight(r.label, 24) + "◀ " + padRight(r.value, 32) + " ▶"
+		if i == 4 {
+			text = padRight(r.label, 24) + r.value
+		}
 		if i == m.settingCursor && m.focus == focusMain {
 			lines = append(lines, m.styles.selectedRow.Render(padRight(text, innerW)))
 		} else {
@@ -88,9 +104,8 @@ func (m Model) renderSettingsContent(innerW int) string {
 	lines = append(lines, "")
 	lines = append(lines, m.styles.title.Render(truncateWidth(m.msg.SettingKeys, innerW)))
 	lines = append(lines, m.styles.muted.Render(fmt.Sprintf(
-		"  Search: %s / /   PlayPause: Space   Next: %s   Prev: %s   Panels: %s/%s   Quit: %s",
-		m.cfg.Keys.Search, m.cfg.Keys.Next, m.cfg.Keys.Prev,
-		m.cfg.Keys.ToggleLeft, m.cfg.Keys.ToggleRight, m.cfg.Keys.Quit,
+		"  Search: %s / /   PlayPause: Space   Next: %s   Prev: %s   Back: Esc   Quit: %s",
+		m.cfg.Keys.Search, m.cfg.Keys.Next, m.cfg.Keys.Prev, m.cfg.Keys.Quit,
 	)))
 	return strings.Join(lines, "\n")
 }

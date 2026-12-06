@@ -3,12 +3,15 @@ package ui
 import (
 	"context"
 	"image"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 
+	"lento/internal/auth"
 	"lento/internal/config"
 	"lento/internal/i18n"
 	"lento/internal/player"
@@ -40,15 +43,29 @@ const (
 	filterAlbum
 )
 
+type navSnapshot struct {
+	view        mainView
+	focus       focusArea
+	listTitle   string
+	contextURI  string
+	listKind    spotify.LibraryKind
+	tracks      []spotify.Track
+	listTotal   int
+	trackCursor int
+	trackTop    int
+	homeCursor  int
+}
+
 // Model 为 lento 主界面 Bubble Tea 状态模型。
 type Model struct {
-	ctx     context.Context
-	cfg     *config.Config
-	data    *spotify.Client
-	backend player.Backend
-	events  <-chan player.Event
-	msg     i18n.Messages
-	styles  themeStyles
+	ctx      context.Context
+	cfg      *config.Config
+	tokenMgr *auth.Manager
+	data     *spotify.Client
+	backend  player.Backend
+	events   <-chan player.Event
+	msg      i18n.Messages
+	styles   themeStyles
 
 	width  int
 	height int
@@ -58,20 +75,22 @@ type Model struct {
 	libFilter libFilter
 	hideLeft  bool
 	hideRight bool
+	history   []navSnapshot
 
 	searching   bool
 	searchInput textinput.Model
 
-	// 左栏音乐库状态
+	// 左栏音乐库状态与视口偏移
 	libAll    []spotify.LibraryItem
 	libCursor int
+	libTop    int
 
 	// 主页卡片状态
 	homeSections []spotify.HomeSection
 	homeCards    []spotify.HomeCard
 	homeCursor   int
 
-	// 曲目列表与分页状态
+	// 曲目列表、分页与视口偏移
 	listTitle   string
 	contextURI  string
 	listKind    spotify.LibraryKind
@@ -79,32 +98,41 @@ type Model struct {
 	listTotal   int
 	loadingMore bool
 	trackCursor int
+	trackTop    int
 	loading     bool
 	statusErr   string
 
 	// 待播队列与设置页状态
 	queue         []player.QueueTrack
 	queueCursor   int
+	queueTop      int
 	settingCursor int
 	settingNotice string
 
-	// 当前播放状态与封面渲染状态
-	nowURI      string
-	nowName     string
-	nowArtist   string
-	nowAlbum    string
-	nowAudio    string
-	nowCoverURL string
-	nowCoverImg image.Image
-	nowCoverArt string
-	coverProto  CoverProtocol
-	playing     bool
-	shuffle     bool
-	repeat      bool
-	posMs       int64
-	durationMs  int64
-	lastSyncAt  time.Time
-	volume      int
+	// 播放引擎状态与封面渲染
+	backendStarting bool
+	nowURI          string
+	nowName         string
+	nowArtist       string
+	nowAlbum        string
+	nowAudio        string
+	nowCoverURL     string
+	nowCoverImg     image.Image
+	nowCoverArt     string
+	coverProto      CoverProtocol
+	playing         bool
+	shuffle         bool
+	repeat          bool
+	posMs           int64
+	durationMs      int64
+	lastSyncAt      time.Time
+	volume          int
+}
+
+type backendReadyMsg struct {
+	backend player.Backend
+	events  <-chan player.Event
+	err     error
 }
 
 type libraryLoadedMsg struct {
@@ -152,13 +180,12 @@ type drawGraphicMsg struct{}
 
 type tickMsg time.Time
 
-// NewModel 构建主界面模型，注入配置、DataProvider、PlaybackBackend 与多语言包。
+// NewModel 构建主界面模型，立即展示 UI 并在后台异步拉起播放引擎。
 func NewModel(
 	ctx context.Context,
 	cfg *config.Config,
+	tokenMgr *auth.Manager,
 	data *spotify.Client,
-	backend player.Backend,
-	events <-chan player.Event,
 	msg i18n.Messages,
 ) Model {
 	ti := textinput.New()
@@ -174,29 +201,36 @@ func NewModel(
 	}
 
 	return Model{
-		ctx:         ctx,
-		cfg:         cfg,
-		data:        data,
-		backend:     backend,
-		events:      events,
-		msg:         msg,
-		styles:      newThemeStyles(),
-		focus:       focusMain,
-		view:        viewHome,
-		coverProto:  resolveCoverProtocol(cfg.CoverMode),
-		searchInput: ti,
-		libAll:      []spotify.LibraryItem{liked},
-		loading:     true,
-		volume:      100,
+		ctx:             ctx,
+		cfg:             cfg,
+		tokenMgr:        tokenMgr,
+		data:            data,
+		msg:             msg,
+		styles:          newThemeStyles(),
+		focus:           focusMain,
+		view:            viewHome,
+		coverProto:      resolveCoverProtocol(cfg.CoverMode),
+		searchInput:     ti,
+		libAll:          []spotify.LibraryItem{liked},
+		loading:         true,
+		backendStarting: true,
+		volume:          100,
+	}
+}
+
+// CloseBackend 回收后台受管播放子进程。
+func (m *Model) CloseBackend() {
+	if m.backend != nil {
+		_ = m.backend.Close()
+		m.backend = nil
 	}
 }
 
 func (m Model) Init() tea.Cmd {
 	return tea.Batch(
+		m.cmdStartBackend(),
 		m.cmdLoadLibrary(),
 		m.cmdLoadHome(),
-		m.cmdLoadQueue(),
-		m.cmdNextPlayerEvent(),
 		m.cmdTick(),
 	)
 }
@@ -206,8 +240,19 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+		m.syncAllScrolls()
 		m.refreshCoverRender()
 		return m, m.scheduleGraphicRedraw()
+
+	case backendReadyMsg:
+		m.backendStarting = false
+		if msg.err != nil {
+			m.statusErr = msg.err.Error()
+			return m, nil
+		}
+		m.backend = msg.backend
+		m.events = msg.events
+		return m, tea.Batch(m.cmdNextPlayerEvent(), m.cmdLoadQueue())
 
 	case tickMsg:
 		if m.playing && !m.lastSyncAt.IsZero() && m.durationMs > 0 {
@@ -257,12 +302,14 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if msg.offset == 0 {
+			m.pushHistory()
 			m.listTitle = msg.title
 			m.contextURI = msg.contextURI
 			m.listKind = msg.kind
 			m.tracks = msg.tracks
 			m.listTotal = msg.total
 			m.trackCursor = 0
+			m.trackTop = 0
 			m.view = viewPlaylist
 			m.focus = focusMain
 			return m, m.scheduleGraphicRedraw()
@@ -280,6 +327,7 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 		m.tracks = msg.tracks
 		m.listTotal = len(msg.tracks)
 		m.trackCursor = 0
+		m.trackTop = 0
 		m.contextURI = ""
 		m.view = viewSearch
 		m.focus = focusMain
@@ -310,9 +358,6 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 	case playerClosedMsg:
 		return m, nil
 
-	case tea.MouseMsg:
-		return m.handleMouse(msg)
-
 	case tea.KeyMsg:
 		return m.handleKey(msg)
 	}
@@ -325,8 +370,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	key := msg.String()
-	// 搜索同时支持 Ctrl+F 与 / 两个常用入口。
 	if key == m.cfg.Keys.Search || key == "ctrl+f" || key == "/" {
+		m.pushHistory()
 		m.searching = true
 		m.searchInput.Focus()
 		m.view = viewSearch
@@ -336,7 +381,14 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.coverProto == ProtoKitty {
 			clearKittyCover()
 		}
+		m.CloseBackend()
 		return m, tea.Quit
+	}
+	if key == "esc" || key == "backspace" {
+		if m.popHistory() {
+			return m, m.scheduleGraphicRedraw()
+		}
+		return m, nil
 	}
 	if key == m.cfg.Keys.PlayPause {
 		if m.backend != nil {
@@ -370,16 +422,13 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	switch key {
 	case "1":
-		m.view = viewHome
-		m.focus = focusMain
+		m.switchMainView(viewHome)
 		return m, m.scheduleGraphicRedraw()
 	case "2":
-		m.view = viewQueue
-		m.focus = focusMain
+		m.switchMainView(viewQueue)
 		return m, m.cmdLoadQueue()
 	case "3":
-		m.view = viewSettings
-		m.focus = focusMain
+		m.switchMainView(viewSettings)
 		return m, nil
 	case "tab":
 		if m.focus == focusLibrary {
@@ -416,6 +465,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.focus == focusLibrary {
 			m.libFilter = (m.libFilter + 1) % 3
 			m.libCursor = 0
+			m.libTop = 0
 		}
 		return m, nil
 	case "j", "down":
@@ -426,15 +476,17 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "h", "left":
 		if m.focus == focusMain && m.view == viewSettings {
-			m.cycleSetting(-1)
-		} else if m.focus == focusMain && m.view == viewHome {
+			return m, m.cycleSetting(-1)
+		}
+		if m.focus == focusMain && m.view == viewHome {
 			m.moveCursor(-1)
 		}
 		return m, nil
 	case "l", "right":
 		if m.focus == focusMain && m.view == viewSettings {
-			m.cycleSetting(1)
-		} else if m.focus == focusMain && m.view == viewHome {
+			return m, m.cycleSetting(1)
+		}
+		if m.focus == focusMain && m.view == viewHome {
 			m.moveCursor(1)
 		}
 		return m, nil
@@ -449,7 +501,8 @@ func (m Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "esc":
 		m.searching = false
 		m.searchInput.Blur()
-		return m, nil
+		m.popHistory()
+		return m, m.scheduleGraphicRedraw()
 	case "enter":
 		q := strings.TrimSpace(m.searchInput.Value())
 		m.searching = false
@@ -466,13 +519,61 @@ func (m Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+func (m *Model) switchMainView(v mainView) {
+	if m.view != v {
+		m.pushHistory()
+	}
+	m.view = v
+	m.focus = focusMain
+}
+
+func (m *Model) pushHistory() {
+	snap := navSnapshot{
+		view:        m.view,
+		focus:       m.focus,
+		listTitle:   m.listTitle,
+		contextURI:  m.contextURI,
+		listKind:    m.listKind,
+		tracks:      m.tracks,
+		listTotal:   m.listTotal,
+		trackCursor: m.trackCursor,
+		trackTop:    m.trackTop,
+		homeCursor:  m.homeCursor,
+	}
+	m.history = append(m.history, snap)
+	if len(m.history) > 20 {
+		m.history = m.history[1:]
+	}
+}
+
+func (m *Model) popHistory() bool {
+	if len(m.history) == 0 {
+		return false
+	}
+	snap := m.history[len(m.history)-1]
+	m.history = m.history[:len(m.history)-1]
+	m.view = snap.view
+	m.focus = snap.focus
+	m.listTitle = snap.listTitle
+	m.contextURI = snap.contextURI
+	m.listKind = snap.listKind
+	m.tracks = snap.tracks
+	m.listTotal = snap.listTotal
+	m.trackCursor = snap.trackCursor
+	m.trackTop = snap.trackTop
+	m.homeCursor = snap.homeCursor
+	return true
+}
+
 func (m *Model) moveCursor(delta int) {
+	maxRows := maxInt(1, m.listViewportRows())
 	if m.focus == focusLibrary {
 		items := m.filteredLibrary()
 		if len(items) == 0 {
 			return
 		}
 		m.libCursor = clamp(m.libCursor+delta, 0, len(items)-1)
+		m.libTop = adjustScroll(m.libCursor, m.libTop, maxRows, len(items))
 		return
 	}
 
@@ -484,14 +585,41 @@ func (m *Model) moveCursor(delta int) {
 	case viewPlaylist, viewSearch:
 		if len(m.tracks) > 0 {
 			m.trackCursor = clamp(m.trackCursor+delta, 0, len(m.tracks)-1)
+			m.trackTop = adjustScroll(m.trackCursor, m.trackTop, maxRows, len(m.tracks))
 		}
 	case viewQueue:
 		if len(m.queue) > 0 {
 			m.queueCursor = clamp(m.queueCursor+delta, 0, len(m.queue)-1)
+			m.queueTop = adjustScroll(m.queueCursor, m.queueTop, maxRows, len(m.queue))
 		}
 	case viewSettings:
 		m.settingCursor = clamp(m.settingCursor+delta, 0, settingsItemCount-1)
 	}
+}
+
+func (m *Model) syncAllScrolls() {
+	maxRows := maxInt(1, m.listViewportRows())
+	m.libTop = adjustScroll(m.libCursor, m.libTop, maxRows, len(m.filteredLibrary()))
+	m.trackTop = adjustScroll(m.trackCursor, m.trackTop, maxRows, len(m.tracks))
+	m.queueTop = adjustScroll(m.queueCursor, m.queueTop, maxRows, len(m.queue))
+}
+
+func (m Model) listViewportRows() int {
+	// 扣除顶栏(3)、底栏(4)、面板边框(2)与列表表头(3)。
+	return maxInt(1, m.height-12)
+}
+
+func adjustScroll(cursor, top, maxRows, total int) int {
+	if total <= maxRows {
+		return 0
+	}
+	if cursor < top {
+		top = cursor
+	}
+	if cursor >= top+maxRows {
+		top = cursor - maxRows + 1
+	}
+	return clamp(top, 0, total-maxRows)
 }
 
 func (m Model) handleEnter() (tea.Model, tea.Cmd) {
@@ -515,8 +643,7 @@ func (m Model) handleEnter() (tea.Model, tea.Cmd) {
 		return m, m.cmdLoadCollection(card.Title, card.URI, card.Kind, 0)
 
 	case viewSettings:
-		m.cycleSetting(1)
-		return m, nil
+		return m, m.cycleSetting(1)
 
 	case viewQueue:
 		if m.queueCursor >= 0 && m.queueCursor < len(m.queue) && m.backend != nil {
@@ -620,8 +747,6 @@ func (m Model) drawCoverGraphicIfVisible() {
 	if m.coverProto == ProtoHalfBlock {
 		return
 	}
-	// 右栏起始列 = width - 30 + 边框(1) + 内边距(1) + 1(1-based) = width - 27。
-	// 右栏封面起始行 = 顶栏(3行) + 右栏上边框(1) + 标题(1) + 空行(1) + 1(1-based) = 7。
 	col := m.width - 27
 	row := 7
 	if col < 1 {
@@ -659,6 +784,46 @@ func (m Model) filteredLibrary() []spotify.LibraryItem {
 		}
 	}
 	return out
+}
+
+func (m Model) cmdStartBackend() tea.Cmd {
+	return func() tea.Msg {
+		token, err := m.tokenMgr.GetAccessToken(m.ctx)
+		if err != nil {
+			return backendReadyMsg{err: err}
+		}
+
+		username := m.tokenMgr.CachedUsername()
+		if username == "" {
+			prof, err := m.data.GetProfile(m.ctx)
+			if err != nil {
+				return backendReadyMsg{err: err}
+			}
+			username = prof.Username
+			m.tokenMgr.SaveProfile(prof.Username, prof.Name)
+		}
+
+		logFile, _ := os.OpenFile(filepath.Join(m.cfg.CacheDir, "go-librespot.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		backend, err := player.StartGoLibrespot(m.ctx, player.GoLibrespotOptions{
+			RuntimeDir:   m.cfg.CacheDir,
+			DeviceName:   m.cfg.DeviceName,
+			AudioBackend: m.cfg.AudioBackend,
+			Bitrate:      m.cfg.Bitrate,
+			Username:     username,
+			AccessToken:  token,
+			LogWriter:    logFile,
+		})
+		if err != nil {
+			return backendReadyMsg{err: err}
+		}
+
+		events, err := backend.SubscribeEvents(m.ctx)
+		if err != nil {
+			_ = backend.Close()
+			return backendReadyMsg{err: err}
+		}
+		return backendReadyMsg{backend: backend, events: events}
+	}
 }
 
 func (m Model) cmdLoadLibrary() tea.Cmd {

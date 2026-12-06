@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/signal"
@@ -42,16 +41,42 @@ func run() error {
 	}
 
 	msg, resolvedLang := i18n.Load(cfg.Language)
-	tokenMgr := newTokenManager(cfg.CacheDir)
+	tokenMgr := auth.NewManager(cfg.CacheDir)
+
+	// 仅在完全没有本地缓存凭据时才于进入 TUI 前完成一次浏览器授权。
+	if !tokenMgr.HasCachedToken() {
+		if _, err := tokenMgr.GetAccessToken(ctx); err != nil {
+			return err
+		}
+	}
+
+	client := spotify.NewClient(queries, resolvedLang, tokenMgr.GetAccessToken)
+
+	if len(os.Args) > 1 && os.Args[1] == "--cli" {
+		keyword := "夜曲"
+		if len(os.Args) > 2 {
+			keyword = strings.Join(os.Args[2:], " ")
+		}
+		return runCLI(ctx, cfg, tokenMgr, client, keyword)
+	}
+
+	// 秒开 TUI 界面，播放引擎交由 Init() 在后台异步拉起，不阻塞首屏渲染。
+	m := ui.NewModel(ctx, cfg, tokenMgr, client, msg)
+	defer m.CloseBackend()
+
+	p := tea.NewProgram(m, tea.WithAltScreen())
+	_, err = p.Run()
+	return err
+}
+
+func runCLI(ctx context.Context, cfg *config.Config, tokenMgr *auth.Manager, client *spotify.Client, keyword string) error {
 	token, err := tokenMgr.GetAccessToken(ctx)
 	if err != nil {
 		return err
 	}
-
-	client := spotify.NewClient(queries, resolvedLang, tokenMgr.GetAccessToken)
 	profile, err := client.GetProfile(ctx)
 	if err != nil {
-		return fmt.Errorf("获取账号信息失败: %w", err)
+		return err
 	}
 
 	logFile, _ := os.OpenFile(filepath.Join(cfg.CacheDir, "go-librespot.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
@@ -71,30 +96,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	defer func() {
-		_ = backend.Close()
-	}()
+	defer backend.Close()
 
-	if len(os.Args) > 1 && os.Args[1] == "--cli" {
-		keyword := "夜曲"
-		if len(os.Args) > 2 {
-			keyword = strings.Join(os.Args[2:], " ")
-		}
-		return runCLI(ctx, client, backend, keyword)
-	}
-
-	events, err := backend.SubscribeEvents(ctx)
-	if err != nil {
-		return fmt.Errorf("订阅播放事件失败: %w", err)
-	}
-
-	m := ui.NewModel(ctx, cfg, client, backend, events, msg)
-	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
-	_, err = p.Run()
-	return err
-}
-
-func runCLI(ctx context.Context, client *spotify.Client, backend player.Backend, keyword string) error {
 	tracks, err := client.SearchTracks(ctx, keyword, 5)
 	if err != nil {
 		return err
@@ -110,83 +113,4 @@ func runCLI(ctx context.Context, client *spotify.Client, backend player.Backend,
 	fmt.Println("按 Enter 停止并退出...")
 	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 	return nil
-}
-
-// tokenManager 负责凭据加载、自动续期与交互式登录兜底。
-type tokenManager struct {
-	store    *auth.Store
-	oauth    *auth.Client
-	cacheDir string
-	current  *auth.TokenSet
-}
-
-func newTokenManager(cacheDir string) *tokenManager {
-	return &tokenManager{
-		store:    auth.NewStore(cacheDir),
-		oauth:    auth.NewClient(),
-		cacheDir: cacheDir,
-	}
-}
-
-func (m *tokenManager) GetAccessToken(ctx context.Context) (string, error) {
-	if m.current != nil && !m.current.IsExpired() {
-		return m.current.AccessToken, nil
-	}
-
-	if m.current == nil {
-		loaded, err := m.loadInitial()
-		if err != nil {
-			return "", err
-		}
-		m.current = loaded
-	}
-
-	if m.current != nil && !m.current.IsExpired() {
-		return m.current.AccessToken, nil
-	}
-
-	if m.current != nil && m.current.RefreshToken != "" {
-		refreshed, err := m.oauth.Refresh(ctx, m.current.RefreshToken)
-		if err == nil {
-			m.current = refreshed
-			_ = m.store.Save(refreshed)
-			return refreshed.AccessToken, nil
-		}
-	}
-
-	fresh, err := m.oauth.LoginInteractive(ctx, func(url string) {
-		fmt.Printf("\n请在浏览器打开以下链接完成授权：\n%s\n\n等待回调...\n", url)
-	})
-	if err != nil {
-		return "", err
-	}
-	m.current = fresh
-	_ = m.store.Save(fresh)
-	return fresh.AccessToken, nil
-}
-
-func (m *tokenManager) loadInitial() (*auth.TokenSet, error) {
-	saved, err := m.store.Load()
-	if err != nil {
-		return nil, err
-	}
-	if saved != nil {
-		return saved, nil
-	}
-
-	// 兼容复用 Step 0 探针生成的 token 缓存，避免重复登录。
-	step0Path := filepath.Join(m.cacheDir, "step0_token.json")
-	raw, err := os.ReadFile(step0Path)
-	if err != nil {
-		return nil, nil
-	}
-	var tokens auth.TokenSet
-	if err := json.Unmarshal(raw, &tokens); err != nil {
-		return nil, nil
-	}
-	if tokens.AccessToken == "" {
-		return nil, nil
-	}
-	_ = m.store.Save(&tokens)
-	return &tokens, nil
 }

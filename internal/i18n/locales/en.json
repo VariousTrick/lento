@@ -28,6 +28,11 @@
   "setting_bitrate": "Audio Bitrate",
   "setting_backend": "Audio Backend",
   "setting_cover": "Cover Protocol",
+  "setting_account": "Account (Logout / Switch)",
+  "setting_logout_action": "Press Enter to logout and exit",
+  "engine_starting": "Starting audio engine...",
+  "shuffle_label": "Shuffle",
+  "repeat_label": "Repeat",
   "setting_keys": "Keybindings (edit in config.toml)",
-  "hint_bar": "Space Play/Pause  n/p Next/Prev  Ctrl+F / Search  Tab Focus  1-3 View  [/] Panels  q Quit"
+  "hint_bar": "Space Play/Pause  n/p Next/Prev  Ctrl+F / Search  Esc Back  Tab Focus  1-3 View  q Quit"
 }

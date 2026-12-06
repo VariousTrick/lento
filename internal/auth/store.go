@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// TokenSet 保存 Spotify OAuth2 授权凭据与过期时间戳。
+// TokenSet 保存 Spotify OAuth2 授权凭据、过期时间戳与缓存的账号信息。
 type TokenSet struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
@@ -15,6 +15,17 @@ type TokenSet struct {
 	Scope        string `json:"scope"`
 	ExpiresIn    int64  `json:"expires_in"`
 	ExpiresAt    int64  `json:"expires_at"`
+	Username     string `json:"username,omitempty"`
+	DisplayName  string `json:"display_name,omitempty"`
+}
+
+// Clear 删除本地持久化凭据文件，用于退出登录或切换账号。
+func (s *Store) Clear() error {
+	err := os.Remove(s.path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
 }
 
 // IsExpired 判断 AccessToken 是否已过期或将在 60 秒内过期，提前预留续期缓冲。

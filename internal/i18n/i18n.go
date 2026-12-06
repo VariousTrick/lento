@@ -41,6 +41,11 @@ type Messages struct {
 	SettingBitrate    string `json:"setting_bitrate"`
 	SettingBackend    string `json:"setting_backend"`
 	SettingCover      string `json:"setting_cover"`
+	SettingAccount    string `json:"setting_account"`
+	SettingLogoutAct  string `json:"setting_logout_action"`
+	EngineStarting    string `json:"engine_starting"`
+	ShuffleLabel      string `json:"shuffle_label"`
+	RepeatLabel       string `json:"repeat_label"`
 	SettingKeys       string `json:"setting_keys"`
 	HintBar           string `json:"hint_bar"`
 }
