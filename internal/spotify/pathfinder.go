@@ -305,6 +305,7 @@ func (c *Client) GetTrack(ctx context.Context, trackURI string) (Track, error) {
 					TotalMilliseconds int64 `json:"totalMilliseconds"`
 				} `json:"duration"`
 				AlbumOfTrack struct {
+					URI      string `json:"uri"`
 					Name     string `json:"name"`
 					CoverArt struct {
 						Sources []rawImage `json:"sources"`
@@ -339,22 +340,26 @@ func (c *Client) GetTrack(ctx context.Context, trackURI string) (Track, error) {
 	}
 
 	var artists []string
+	var artistRefs []ArtistRef
 	artistURI := ""
-	for _, a := range t.FirstArtist.Items {
-		if a.Profile.Name != "" {
-			artists = append(artists, a.Profile.Name)
+	appendArtist := func(uri, name string) {
+		if name != "" {
+			artists = append(artists, name)
 		}
-		if artistURI == "" && strings.HasPrefix(a.URI, "spotify:artist:") {
-			artistURI = a.URI
+		if strings.HasPrefix(uri, "spotify:artist:") {
+			if artistURI == "" {
+				artistURI = uri
+			}
+			if name != "" {
+				artistRefs = append(artistRefs, ArtistRef{URI: uri, Name: name})
+			}
 		}
 	}
+	for _, a := range t.FirstArtist.Items {
+		appendArtist(a.URI, a.Profile.Name)
+	}
 	for _, a := range t.OtherArtists.Items {
-		if a.Profile.Name != "" {
-			artists = append(artists, a.Profile.Name)
-		}
-		if artistURI == "" && strings.HasPrefix(a.URI, "spotify:artist:") {
-			artistURI = a.URI
-		}
+		appendArtist(a.URI, a.Profile.Name)
 	}
 
 	uri := t.URI
@@ -367,7 +372,9 @@ func (c *Client) GetTrack(ctx context.Context, trackURI string) (Track, error) {
 		Name:       t.Name,
 		Artist:     strings.Join(artists, ", "),
 		ArtistURI:  artistURI,
+		Artists:    artistRefs,
 		Album:      t.AlbumOfTrack.Name,
+		AlbumURI:   t.AlbumOfTrack.URI,
 		CoverURL:   pickBestImage(t.AlbumOfTrack.CoverArt.Sources),
 		DurationMs: t.Duration.TotalMilliseconds,
 	}, nil

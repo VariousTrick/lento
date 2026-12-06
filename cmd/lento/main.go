@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"net/http"
+	_ "net/http/pprof"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -28,6 +30,12 @@ func main() {
 }
 
 func run() error {
+	if addr := strings.TrimSpace(os.Getenv("LENTO_PPROF")); addr != "" {
+		go func() {
+			_ = http.ListenAndServe(addr, nil)
+		}()
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 

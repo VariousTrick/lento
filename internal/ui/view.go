@@ -16,6 +16,9 @@ func (m Model) View() string {
 	if m.showHelp {
 		return m.renderHelpModal()
 	}
+	if len(m.artistPicker) > 0 {
+		return m.renderArtistPickerModal()
+	}
 	if m.view == viewLyrics {
 		return m.renderLyricsPage(m.width, m.height)
 	}
@@ -154,7 +157,7 @@ func (m Model) renderMainPanel(w, h int) string {
 	case m.view == viewQueue:
 		content = m.renderQueueContent(innerW, innerH)
 	case m.view == viewSettings:
-		content = m.renderSettingsContent(innerW)
+		content = m.renderSettingsContent(innerW, innerH)
 	case m.view == viewSearch && len(m.tracks) == 0:
 		content = m.styles.muted.Render(m.msg.SearchEmpty)
 	default:
@@ -488,31 +491,27 @@ func (m Model) renderFooter() string {
 func (m Model) renderHelpModal() string {
 	lines := []string{
 		m.styles.title.Render(m.msg.HelpTitle),
-		m.styles.muted.Render(strings.Repeat("─", 54)),
-		"  j/k / ↑/↓      上下移动光标",
-		"  PgUp / PgDn    整页向上 / 向下翻页",
-		"  g / G          跳转到列表顶部 / 底部",
-		"  h/l / ←/→      主页左右选卡 / 设置项切换",
-		"  Tab            切换左栏（音乐库）与主区焦点",
-		"  Enter          打开歌单/卡片 或 从当前曲目连播",
-		"  Esc/Backspace  返回上一页",
-		"  Space          播放 / 暂停",
-		"  n / p          下一首 / 上一首",
-		"  s              切换随机播放",
-		"  r              切换循环（关 -> 列表循环 -> 单曲循环）",
-		"  f              左栏切过滤 / 主区点赞与取消点赞",
-		"  t              列表开关收藏标记显示",
-		"  a              将当前曲目加入待播队列",
-		"  e / E          进入当前选中曲目 / 正在播放歌曲的艺人页",
-		"  Ctrl+F         全网搜索 Spotify",
-		"  /              当前列表本地过滤",
-		"  1 / 2 / 3 / 4  切换 主页 / 队列 / 歌词 / 设置",
-		"  L              一键进出独立全屏歌词页",
-		"  [ / ]          折叠或展开左栏 / 右栏",
-		"  - / =          音量减 / 加",
-		"  q              退出 lento",
+		m.styles.muted.Render(strings.Repeat("─", 58)),
 	}
-	box := m.styles.panelFocus.Width(58).Render(strings.Join(lines, "\n"))
+	lines = append(lines, m.msg.HelpLines...)
+	box := m.styles.panelFocus.Width(62).Render(strings.Join(lines, "\n"))
+	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
+}
+
+func (m Model) renderArtistPickerModal() string {
+	lines := []string{
+		m.styles.title.Render(truncateWidth(m.msg.ArtistPickerTitle, 52)),
+		m.styles.muted.Render(strings.Repeat("─", 52)),
+	}
+	for i, a := range m.artistPicker {
+		label := fmt.Sprintf("  %s", truncateWidth(a.Name, 46))
+		if i == m.pickerCursor {
+			lines = append(lines, m.styles.selectedRow.Render(padRight("▶ "+a.Name, 50)))
+		} else {
+			lines = append(lines, m.styles.subtitle.Render(label))
+		}
+	}
+	box := m.styles.panelFocus.Width(54).Render(strings.Join(lines, "\n"))
 	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
 }
 

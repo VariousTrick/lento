@@ -64,9 +64,14 @@ type Messages struct {
 	LikedToast        string `json:"liked_toast"`
 	UnlikedToast      string `json:"unliked_toast"`
 	QueuedToast       string `json:"queued_toast"`
-	HelpTitle         string `json:"help_title"`
-	SettingKeys       string `json:"setting_keys"`
-	HintBar           string `json:"hint_bar"`
+	HelpTitle          string   `json:"help_title"`
+	HelpLines          []string `json:"help_lines"`
+	ArtistPickerTitle  string   `json:"artist_picker_title"`
+	HomePreviewHint    string   `json:"home_preview_hint"`
+	TrackLikedOnToast  string   `json:"track_liked_on_toast"`
+	TrackLikedOffToast string   `json:"track_liked_off_toast"`
+	SettingKeys        string   `json:"setting_keys"`
+	HintBar            string   `json:"hint_bar"`
 }
 
 // Load 根据配置语言（auto/zh-CN/en）加载内嵌翻译包。

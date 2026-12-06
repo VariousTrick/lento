@@ -191,6 +191,16 @@ func (m Model) renderLyricsLeftCol(lay lyricsLayout) string {
 	return strings.Join(out, "\n")
 }
 
+func (m Model) lyricsAnchorIndex() int {
+	if len(m.lyricsLines) == 0 {
+		return 0
+	}
+	if m.lyricsCursor >= 0 && m.lyricsCursor < len(m.lyricsLines) {
+		return m.lyricsCursor
+	}
+	return maxInt(0, lyrics.ActiveIndex(m.lyricsLines, m.posMs))
+}
+
 func (m Model) renderLyricsFallbackLines(colW, totalH int) []string {
 	var msgText string
 	switch {
@@ -206,7 +216,7 @@ func (m Model) renderLyricsFallbackLines(colW, totalH int) []string {
 		return strings.Split(centered, "\n")
 	}
 
-	active := maxInt(0, lyrics.ActiveIndex(m.lyricsLines, m.posMs))
+	active := m.lyricsAnchorIndex()
 	from := maxInt(0, active-m.cfg.LyricsPrevLines)
 	to := minInt(len(m.lyricsLines)-1, active+m.cfg.LyricsNextLines)
 
@@ -216,10 +226,17 @@ func (m Model) renderLyricsFallbackLines(colW, totalH int) []string {
 		if txt == "" {
 			txt = "♪"
 		}
+		if i == active && m.lyricsCursor >= 0 {
+			txt = fmt.Sprintf("[%s] %s", formatMs(m.lyricsLines[i].StartMs), txt)
+		}
 		txt = truncateWidth(txt, maxInt(10, colW-4))
 		switch {
 		case i == active:
-			body = append(body, m.styles.title.Render(txt))
+			if m.lyricsCursor >= 0 {
+				body = append(body, m.styles.playingText.Render(txt))
+			} else {
+				body = append(body, m.styles.title.Render(txt))
+			}
 		case i == active+1 || i == active-1:
 			body = append(body, m.styles.subtitle.Render(txt))
 		default:
@@ -295,11 +312,23 @@ func (m Model) drawLyricsBgKitty() tea.Cmd {
 	}
 	pendingLyricsBgKey = key
 	w, h, blur := m.width, m.height, m.cfg.LyricsBgBlur
-	bgW := minInt(480, maxInt(180, w*4))
-	bgH := maxInt(100, bgW*h*2/maxInt(1, w))
-	if bgH > 320 {
-		bgH = 320
+	cw, ch := terminalCellPixelSize(w, h)
+	winPxW := float64(maxInt(1, w)) * cw
+	winPxH := float64(maxInt(1, h)) * ch
+	// 严格保持画布宽高比与当前终端真实物理像素宽高比一致，仅按单一比例系数等比限幅。
+	scale := 1.0
+	if winPxW > 1440 {
+		if s := 1440.0 / winPxW; s < scale {
+			scale = s
+		}
 	}
+	if winPxH > 900 {
+		if s := 900.0 / winPxH; s < scale {
+			scale = s
+		}
+	}
+	bgW := maxInt(160, int(winPxW*scale+0.5))
+	bgH := maxInt(90, int(winPxH*scale+0.5))
 	return func() tea.Msg {
 		blurred := buildBlurredBackdrop(src, bgW, bgH, blur)
 		return lyricsBgPreparedMsg{key: key, img: blurred, w: w, h: h}
@@ -316,7 +345,7 @@ func (m Model) drawLyricsTextKitty(lay lyricsLayout) tea.Cmd {
 		return nil
 	}
 
-	active := maxInt(0, lyrics.ActiveIndex(m.lyricsLines, m.posMs))
+	active := m.lyricsAnchorIndex()
 	prevFrom := maxInt(0, active-m.cfg.LyricsPrevLines)
 	var prevLines []string
 	for i := prevFrom; i < active; i++ {
@@ -324,6 +353,9 @@ func (m Model) drawLyricsTextKitty(lay lyricsLayout) tea.Cmd {
 	}
 
 	cur := m.lyricsLines[active].Words
+	if m.lyricsCursor >= 0 {
+		cur = fmt.Sprintf("[%s] %s", formatMs(m.lyricsLines[active].StartMs), strings.TrimSpace(cur))
+	}
 	nextTo := minInt(len(m.lyricsLines)-1, active+m.cfg.LyricsNextLines)
 	var nextLines []string
 	for i := active + 1; i <= nextTo; i++ {
@@ -334,8 +366,8 @@ func (m Model) drawLyricsTextKitty(lay lyricsLayout) tea.Cmd {
 	pxW := clamp(int(float64(lay.rightCols)*cw), 400, 1800)
 	pxH := clamp(int(float64(lay.rightRows)*ch), 300, 1400)
 
-	key := fmt.Sprintf("%s:%d:%dx%d:%d-%d:%d-%d",
-		m.lyricsTrackURI, active, pxW, pxH, m.cfg.LyricsPrevLines, m.cfg.LyricsNextLines, lay.rightRow, lay.rightCol)
+	key := fmt.Sprintf("%s:%d:%t:%dx%d:%d-%d:%d-%d",
+		m.lyricsTrackURI, active, m.lyricsCursor >= 0, pxW, pxH, m.cfg.LyricsPrevLines, m.cfg.LyricsNextLines, lay.rightRow, lay.rightCol)
 	if key == lastLyricsTextKey || key == pendingLyricsTextKey {
 		return nil
 	}

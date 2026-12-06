@@ -16,7 +16,11 @@ type rawTrackData struct {
 	Duration struct {
 		TotalMilliseconds int64 `json:"totalMilliseconds"`
 	} `json:"duration"`
+	TrackDuration struct {
+		TotalMilliseconds int64 `json:"totalMilliseconds"`
+	} `json:"trackDuration"`
 	AlbumOfTrack struct {
+		URI      string `json:"uri"`
 		Name     string `json:"name"`
 		CoverArt struct {
 			Sources []rawImage `json:"sources"`
@@ -51,14 +55,25 @@ func normalizeTrack(raw json.RawMessage, fallbackURI string) (Track, bool) {
 	}
 
 	artists := make([]string, 0, len(d.Artists.Items))
+	artistRefs := make([]ArtistRef, 0, len(d.Artists.Items))
 	artistURI := ""
 	for _, a := range d.Artists.Items {
 		if a.Profile.Name != "" {
 			artists = append(artists, a.Profile.Name)
 		}
-		if artistURI == "" && strings.HasPrefix(a.URI, "spotify:artist:") {
-			artistURI = a.URI
+		if strings.HasPrefix(a.URI, "spotify:artist:") {
+			if artistURI == "" {
+				artistURI = a.URI
+			}
+			if a.Profile.Name != "" {
+				artistRefs = append(artistRefs, ArtistRef{URI: a.URI, Name: a.Profile.Name})
+			}
 		}
+	}
+
+	durMs := d.Duration.TotalMilliseconds
+	if durMs <= 0 {
+		durMs = d.TrackDuration.TotalMilliseconds
 	}
 
 	return Track{
@@ -67,9 +82,11 @@ func normalizeTrack(raw json.RawMessage, fallbackURI string) (Track, bool) {
 		Name:       d.Name,
 		Artist:     strings.Join(artists, ", "),
 		ArtistURI:  artistURI,
+		Artists:    artistRefs,
 		Album:      d.AlbumOfTrack.Name,
+		AlbumURI:   d.AlbumOfTrack.URI,
 		CoverURL:   pickBestImage(d.AlbumOfTrack.CoverArt.Sources),
-		DurationMs: d.Duration.TotalMilliseconds,
+		DurationMs: durMs,
 	}, true
 }
 

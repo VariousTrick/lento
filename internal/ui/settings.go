@@ -80,7 +80,7 @@ func nextOption(opts []string, current string, delta int) string {
 	return opts[idx]
 }
 
-func (m Model) renderSettingsContent(innerW int) string {
+func (m Model) renderSettingsContent(innerW, innerH int) string {
 	var lines []string
 	lines = append(lines, m.styles.title.Render(truncateWidth(m.msg.SettingsTitle, innerW)))
 	lines = append(lines, m.styles.muted.Render(strings.Repeat("─", innerW)))
@@ -118,7 +118,11 @@ func (m Model) renderSettingsContent(innerW int) string {
 		{m.msg.SettingAccount, m.msg.SettingLogoutAct},
 	}
 
-	for i, r := range rows {
+	maxRows := maxInt(3, innerH-6)
+	start := scrollOffset(m.settingCursor, maxRows, len(rows))
+	end := minInt(len(rows), start+maxRows)
+	for i := start; i < end; i++ {
+		r := rows[i]
 		text := padRight(r.label, 24) + "◀ " + padRight(r.value, 32) + " ▶"
 		if i == 9 {
 			text = padRight(r.label, 24) + r.value

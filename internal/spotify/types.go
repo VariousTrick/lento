@@ -1,5 +1,11 @@
 package spotify
 
+// ArtistRef 表示曲目关联的单个艺人引用（用于多艺人选择跳转）。
+type ArtistRef struct {
+	URI  string
+	Name string
+}
+
 // Track 表示标准化后的纯音乐曲目模型（已过滤播客等非 track 条目）。
 type Track struct {
 	URI        string
@@ -7,7 +13,9 @@ type Track struct {
 	Name       string
 	Artist     string
 	ArtistURI  string
+	Artists    []ArtistRef
 	Album      string
+	AlbumURI   string
 	CoverURL   string
 	DurationMs int64
 }

@@ -79,22 +79,28 @@ func buildBlurredBackdrop(src image.Image, dstW, dstH, blurLevel int) *image.RGB
 	ox := sb.Min.X + (sw-cropW)/2
 	oy := sb.Min.Y + (sh-cropH)/2
 
+	rgba, ok := src.(*image.RGBA)
+	if !ok {
+		rgba = image.NewRGBA(sb)
+		draw.Draw(rgba, sb, src, sb.Min, draw.Src)
+	}
+
 	buf := make([]float64, dstW*dstH*3)
 	for y := 0; y < dstH; y++ {
 		sy := oy + y*cropH/dstH
 		for x := 0; x < dstW; x++ {
 			sx := ox + x*cropW/dstW
-			r, g, b, _ := src.At(sx, sy).RGBA()
+			p := rgba.PixOffset(sx, sy)
 			idx := (y*dstW + x) * 3
-			buf[idx] = float64(r >> 8)
-			buf[idx+1] = float64(g >> 8)
-			buf[idx+2] = float64(b >> 8)
+			buf[idx] = float64(rgba.Pix[p])
+			buf[idx+1] = float64(rgba.Pix[p+1])
+			buf[idx+2] = float64(rgba.Pix[p+2])
 		}
 	}
 
 	if blurLevel > 0 {
-		// 三遍可分离盒式模糊近似高斯模糊，模糊半径随 blurLevel (1..10) 平滑缩放。
-		maxR := maxInt(8, minInt(dstW, dstH)/6)
+		// 三遍可分离盒式模糊近似高斯模糊，半径上限收紧到 min(W,H)/24，保证 1-4 档保留清晰轮廓。
+		maxR := maxInt(6, minInt(dstW, dstH)/24)
 		radius := maxInt(1, maxR*clamp(blurLevel, 1, 10)/10)
 		tmp := make([]float64, len(buf))
 		for pass := 0; pass < 3; pass++ {
