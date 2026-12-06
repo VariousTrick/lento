@@ -14,8 +14,6 @@ func (m Model) renderHomeView(innerW, innerH int) string {
 		return m.styles.muted.Render(m.msg.Loading)
 	}
 
-	const detailH = 5 // 分隔线(1) + 标题行(1) + 完整简介(2) + 操作提示(1)
-	listH := maxInt(4, innerH-detailH)
 	showDescCol := innerW >= 56
 	titleW := innerW
 	descW := 0
@@ -80,6 +78,28 @@ func (m Model) renderHomeView(innerW, innerH int) string {
 		}
 	}
 
+	var detail []string
+	if hasSelected {
+		// 底部详情预览区：按可用宽度自动换行完整展示选中歌单的全称与多行简介。
+		detail = append(detail, m.styles.muted.Render(strings.Repeat("─", innerW)))
+
+		headText := m.styles.title.Render(selectedCard.Title)
+		if selectedSecTitle != "" {
+			headText = m.styles.playingText.Render(selectedSecTitle) + m.styles.muted.Render(" · ") + headText
+		}
+		headWrapped := lipgloss.NewStyle().Width(innerW).Render(headText)
+		detail = append(detail, strings.Split(headWrapped, "\n")...)
+
+		subText := selectedCard.Subtitle
+		if subText == "" {
+			subText = selectedCard.URI
+		}
+		subWrapped := lipgloss.NewStyle().Width(innerW).Render(m.styles.subtitle.Render(subText))
+		detail = append(detail, strings.Split(subWrapped, "\n")...)
+		detail = append(detail, m.styles.muted.Render(truncateWidth(m.msg.HomePreviewHint, innerW)))
+	}
+
+	listH := maxInt(3, innerH-len(detail))
 	viewStart := 0
 	if len(listLines) > listH {
 		viewStart = clamp(cursorLine-listH/2, 0, len(listLines)-listH)
@@ -91,32 +111,6 @@ func (m Model) renderHomeView(innerW, innerH int) string {
 	for len(visible) < listH {
 		visible = append(visible, "")
 	}
-
-	if !hasSelected {
-		return strings.Join(visible, "\n")
-	}
-
-	// 底部详情预览区：完整展示当前选中歌单的全称与多行简介，不被表格列宽截断。
-	var detail []string
-	detail = append(detail, m.styles.muted.Render(strings.Repeat("─", innerW)))
-
-	head := m.styles.title.Render(truncateWidth(selectedCard.Title, innerW-20))
-	if selectedSecTitle != "" {
-		head = m.styles.playingText.Render(truncateWidth(selectedSecTitle, 20)) + m.styles.muted.Render(" · ") + head
-	}
-	detail = append(detail, head)
-
-	subText := selectedCard.Subtitle
-	if subText == "" {
-		subText = selectedCard.URI
-	}
-	subWrapped := lipgloss.NewStyle().Width(innerW).MaxHeight(2).Render(m.styles.subtitle.Render(subText))
-	subLines := strings.Split(subWrapped, "\n")
-	detail = append(detail, subLines...)
-	for len(detail) < detailH-1 {
-		detail = append(detail, "")
-	}
-	detail = append(detail, m.styles.muted.Render(truncateWidth(m.msg.HomePreviewHint, innerW)))
 
 	return strings.Join(append(visible, detail...), "\n")
 }
