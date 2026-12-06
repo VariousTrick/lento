@@ -8,19 +8,17 @@ import (
 )
 
 // drawSixelCover 在指定终端 1-based 行列坐标处通过 Sixel 协议绘制 216 色封面图。
-func drawSixelCover(img image.Image, row, col, cols, rows int) {
+func drawSixelCover(img image.Image, row, col, cols, rows, termCols, termRows int) {
 	if img == nil || cols <= 0 || rows <= 0 {
 		return
 	}
 
-	// 常见终端单元格宽约 9px、高约 18px；高度对齐 6 的倍数以匹配 Sixel 六像素条带。
-	pxW := cols * 9
-	pxH := ((rows * 18) / 6) * 6
-	if pxW > 240 {
-		pxW = 240
-	}
-	if pxH > 240 {
-		pxH = 240
+	// 读取终端真实单元格像素比例，确保 Sixel 严丝合缝不溢出边框；高度对齐 6 的倍数以匹配 Sixel 六像素条带。
+	cw, ch := terminalCellPixelSize(termCols, termRows)
+	pxW := minInt(420, maxInt(24, int(float64(cols)*cw)))
+	pxH := ((minInt(420, maxInt(24, int(float64(rows)*ch))) / 6) * 6)
+	if pxH < 6 {
+		pxH = 6
 	}
 
 	rgb := sampleRGB24(img, pxW, pxH)

@@ -171,12 +171,17 @@ type Model struct {
 }
 
 type uiRenderCache struct {
-	headerVer uint64
-	headerStr string
-	headerH   int
-	bodyVer   uint64
-	bodyH     int
-	bodyStr   string
+	headerVer    uint64
+	headerStr    string
+	headerH      int
+	bodyVer      uint64
+	bodyH        int
+	bodyStr      string
+	lyricsVer    uint64
+	lyricsActive int
+	lyricsW      int
+	lyricsH      int
+	lyricsStr    string
 }
 
 type backendReadyMsg struct {
@@ -376,6 +381,7 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.statusErr != "" && !m.errUntil.IsZero() && time.Now().After(m.errUntil) {
 			m.statusErr = ""
 		}
+		prevSec := m.posMs / 1000
 		if m.playing && !m.lastSyncAt.IsZero() && m.durationMs > 0 {
 			elapsed := time.Since(m.lastSyncAt).Milliseconds()
 			if m.posMs+elapsed <= m.durationMs {
@@ -385,10 +391,20 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.lastSyncAt = time.Time(msg)
 		}
-		if m.view == viewLyrics && m.coverProto == ProtoKitty && len(m.lyricsLines) > 0 {
-			active := lyrics.ActiveIndex(m.lyricsLines, m.posMs)
-			if active != m.lastLyricsActive {
+		if m.view == viewLyrics {
+			active := -1
+			if len(m.lyricsLines) > 0 {
+				active = lyrics.ActiveIndex(m.lyricsLines, m.posMs)
+			}
+			needRedraw := false
+			if m.coverProto == ProtoKitty && active >= 0 && active != m.lastLyricsActive {
 				m.lastLyricsActive = active
+				needRedraw = true
+			} else if m.coverProto == ProtoSixel && ((m.posMs/1000 != prevSec) || (active >= 0 && active != m.lastLyricsActive)) {
+				m.lastLyricsActive = active
+				needRedraw = true
+			}
+			if needRedraw {
 				return m, tea.Batch(m.cmdTick(), m.scheduleGraphicRedraw())
 			}
 		}
@@ -675,7 +691,9 @@ func (m *Model) applyPlayerEvent(ev player.Event) tea.Cmd {
 			m.nowCoverImg = nil
 			m.nowCoverArt = ""
 			m.lyricsCoverArt = ""
-			cmds = append(cmds, m.cmdFetchCover(ev.AlbumCoverURL))
+			if m.coverProto != ProtoNone {
+				cmds = append(cmds, m.cmdFetchCover(ev.AlbumCoverURL))
+			}
 		}
 		m.syncMPRIS()
 		if cmd := m.ensureTick(); cmd != nil {

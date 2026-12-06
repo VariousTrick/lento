@@ -139,7 +139,7 @@ func (c *Config) normalize() {
 	if c.AudioBackend != "pulseaudio" && c.AudioBackend != "alsa" {
 		c.AudioBackend = "pulseaudio"
 	}
-	if c.CoverMode != "auto" && c.CoverMode != "kitty" && c.CoverMode != "sixel" && c.CoverMode != "halfblock" {
+	if c.CoverMode != "auto" && c.CoverMode != "kitty" && c.CoverMode != "sixel" && c.CoverMode != "halfblock" && c.CoverMode != "none" {
 		c.CoverMode = "auto"
 	}
 	if c.Language == "" {

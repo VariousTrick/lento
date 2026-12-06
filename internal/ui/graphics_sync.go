@@ -16,7 +16,7 @@ func (m Model) cleanupLeftoverKittyLayers(nextView mainView) {
 }
 
 func (m *Model) refreshCoverRender() {
-	if m.nowCoverImg == nil {
+	if m.nowCoverImg == nil || m.coverProto == ProtoNone {
 		m.nowCoverArt = ""
 		m.nowMiniCoverArt = ""
 		m.lyricsCoverArt = ""
@@ -38,7 +38,7 @@ func (m *Model) refreshCoverRender() {
 }
 
 func (m Model) drawCoverGraphicIfVisible() tea.Cmd {
-	if m.showHelp || len(m.artistPicker) > 0 || m.coverProto == ProtoHalfBlock {
+	if m.showHelp || len(m.artistPicker) > 0 || m.coverProto == ProtoHalfBlock || m.coverProto == ProtoNone {
 		return nil
 	}
 
@@ -55,14 +55,14 @@ func (m Model) drawCoverGraphicIfVisible() tea.Cmd {
 	}
 
 	// 1. 右栏大封面（imageID=1）
-	if m.nowCoverImg != nil && !m.hideRight && m.width >= 120 {
+	if m.nowCoverImg != nil && !m.hideRight && m.width >= 120 && m.height >= 26 {
 		col := m.width - 27
 		row := 7
 		if col >= 1 {
 			if m.coverProto == ProtoKitty {
 				drawKittyCover(m.nowCoverImg, 1, row, col, 24, 12)
 			} else if m.coverProto == ProtoSixel {
-				drawSixelCover(m.nowCoverImg, row, col, 24, 12)
+				drawSixelCover(m.nowCoverImg, row, col, 24, 12, m.width, m.height)
 			}
 		}
 	} else if m.coverProto == ProtoKitty {
@@ -70,13 +70,13 @@ func (m Model) drawCoverGraphicIfVisible() tea.Cmd {
 	}
 
 	// 2. 底栏左侧小封面（imageID=2）
-	if m.nowCoverImg != nil && m.width >= 60 && m.height >= 10 {
+	if m.nowCoverImg != nil && m.width >= 60 && m.height >= 26 {
 		miniRow := m.height - 4
 		miniCol := 3
 		if m.coverProto == ProtoKitty {
 			drawKittyCover(m.nowCoverImg, 2, miniRow, miniCol, 8, 4)
 		} else if m.coverProto == ProtoSixel {
-			drawSixelCover(m.nowCoverImg, miniRow, miniCol, 8, 4)
+			drawSixelCover(m.nowCoverImg, miniRow, miniCol, 8, 4, m.width, m.height)
 		}
 	}
 	return nil
@@ -90,7 +90,7 @@ func (m Model) redrawIfHome() tea.Cmd {
 }
 
 func (m Model) scheduleGraphicRedraw() tea.Cmd {
-	if m.coverProto == ProtoHalfBlock {
+	if m.coverProto == ProtoHalfBlock || m.coverProto == ProtoNone {
 		return nil
 	}
 	return tea.Tick(30*time.Millisecond, func(time.Time) tea.Msg {

@@ -20,6 +20,7 @@ const (
 	ProtoKitty     CoverProtocol = "kitty"
 	ProtoSixel     CoverProtocol = "sixel"
 	ProtoHalfBlock CoverProtocol = "halfblock"
+	ProtoNone      CoverProtocol = "none"
 )
 
 // resolveCoverProtocol 根据用户配置与终端环境变量决定实际使用的图像协议。
@@ -31,9 +32,11 @@ func resolveCoverProtocol(mode string) CoverProtocol {
 		return ProtoSixel
 	case "halfblock":
 		return ProtoHalfBlock
+	case "none":
+		return ProtoNone
 	}
 
-	// auto 模式优先检测支持 Kitty Graphics Protocol 的现代终端。
+	// auto 模式优先检测 Kitty 与 Sixel；都不支持时不显示低分辨率马赛克，直接回退为纯文本无封面。
 	term := strings.ToLower(os.Getenv("TERM"))
 	termProg := strings.ToLower(os.Getenv("TERM_PROGRAM"))
 	if os.Getenv("KITTY_WINDOW_ID") != "" ||
@@ -44,12 +47,11 @@ func resolveCoverProtocol(mode string) CoverProtocol {
 		return ProtoKitty
 	}
 
-	// 其次检测原生支持 Sixel 的终端（例如 Foot / mlterm）。
 	if strings.Contains(term, "foot") || strings.Contains(term, "mlterm") || os.Getenv("SIXEL") != "" {
 		return ProtoSixel
 	}
 
-	return ProtoHalfBlock
+	return ProtoNone
 }
 
 // fetchCoverImage 下载并解码专辑封面原图。

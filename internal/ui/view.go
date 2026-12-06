@@ -82,6 +82,9 @@ func (m Model) renderHeader() string {
 	innerW := maxInt(20, m.width-4)
 	gap := maxInt(1, innerW-lipgloss.Width(left)-lipgloss.Width(right))
 	row := left + strings.Repeat(" ", gap) + right
+	if m.height < 26 {
+		return lipgloss.NewStyle().Foreground(colorText).Padding(0, 1).Width(m.width).Render(row)
+	}
 	return m.styles.header.Width(m.width - 2).Render(row)
 }
 
@@ -389,7 +392,7 @@ func (m Model) renderNowPlayingPanel(w, h int) string {
 	if m.nowName == "" {
 		lines = append(lines, m.styles.muted.Render(truncateWidth(m.msg.EmptyPlaying, innerW)))
 	} else {
-		if m.nowCoverArt != "" {
+		if m.nowCoverArt != "" && h >= 22 {
 			lines = append(lines, m.nowCoverArt)
 			lines = append(lines, "")
 		}
@@ -420,8 +423,9 @@ func (m Model) renderNowPlayingPanel(w, h int) string {
 }
 
 func (m Model) renderFooter() string {
+	compact := m.height < 26
 	innerW := maxInt(20, m.width-4)
-	showMini := m.width >= 60 && m.height >= 10
+	showMini := !compact && m.coverProto != ProtoNone && m.width >= 60 && m.height >= 10
 
 	rightW := innerW
 	if showMini {
@@ -497,6 +501,12 @@ func (m Model) renderFooter() string {
 	filledPart := m.styles.playingText.Render(strings.Repeat("━", fill) + "●")
 	unfilledPart := m.styles.muted.Render(strings.Repeat("─", maxInt(0, barW-fill)))
 	row3 := m.styles.subtitle.Render(formatMs(m.posMs)) + "  " + filledPart + unfilledPart + "  " + m.styles.muted.Render(formatMs(m.durationMs))
+
+	if compact {
+		// 矮终端紧凑模式：仅保留分隔线 + 歌名状态行 + 进度条，省去边框与底部提示以让出主区高度。
+		topLine := m.styles.muted.Render(strings.Repeat("─", maxInt(10, m.width-2)))
+		return lipgloss.NewStyle().Padding(0, 1).Width(m.width).Render(strings.Join([]string{topLine, row1, row3}, "\n"))
+	}
 
 	row4 := m.styles.muted.Render(truncateWidth(m.msg.HintBar, rightW))
 	rightBlock := strings.Join([]string{row1, row2, row3, row4}, "\n")

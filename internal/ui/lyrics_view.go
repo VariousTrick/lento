@@ -45,6 +45,9 @@ func (m Model) computeLyricsLayout(w, h int) lyricsLayout {
 	if h >= 36 && w >= 120 {
 		coverCols, coverRows = 34, 17
 	}
+	if m.coverProto == ProtoNone {
+		coverCols, coverRows = 0, 0
+	}
 
 	if !showCoverCol {
 		return lyricsLayout{
@@ -105,23 +108,39 @@ func (m Model) renderLyricsPage(w, h int) string {
 		return leftColView
 	}
 
-	rightLines := m.renderLyricsFallbackLines(lay.rightCols, lay.safeH)
-	rightColView := strings.Join(rightLines, "\n")
+	active := m.lyricsAnchorIndex()
+	var rightColView string
+	if m.renderCache != nil && m.renderCache.lyricsVer == m.uiVer && m.renderCache.lyricsActive == active &&
+		m.renderCache.lyricsW == lay.rightCols && m.renderCache.lyricsH == lay.safeH && m.renderCache.lyricsStr != "" {
+		rightColView = m.renderCache.lyricsStr
+	} else {
+		rightLines := m.renderLyricsFallbackLines(lay.rightCols, lay.safeH)
+		rightColView = strings.Join(rightLines, "\n")
+		if m.renderCache != nil {
+			m.renderCache.lyricsVer = m.uiVer
+			m.renderCache.lyricsActive = active
+			m.renderCache.lyricsW = lay.rightCols
+			m.renderCache.lyricsH = lay.safeH
+			m.renderCache.lyricsStr = rightColView
+		}
+	}
 	return lipgloss.JoinHorizontal(lipgloss.Top, leftColView, rightColView)
 }
 
 func (m Model) renderLyricsLeftCol(lay lyricsLayout) string {
 	var blk []string
-	coverSpace := m.lyricsCoverArt
-	if m.coverProto != ProtoHalfBlock {
-		coverSpace = emptyPlaceholder(lay.coverCols, lay.coverRows)
-	}
-	if coverSpace != "" {
-		pad := maxInt(0, (lay.leftBoxW-lay.coverCols)/2)
-		for _, line := range strings.Split(coverSpace, "\n") {
-			blk = append(blk, strings.Repeat(" ", pad)+line)
+	if lay.coverRows > 0 {
+		coverSpace := m.lyricsCoverArt
+		if m.coverProto != ProtoHalfBlock {
+			coverSpace = emptyPlaceholder(lay.coverCols, lay.coverRows)
 		}
-		blk = append(blk, "")
+		if coverSpace != "" {
+			pad := maxInt(0, (lay.leftBoxW-lay.coverCols)/2)
+			for _, line := range strings.Split(coverSpace, "\n") {
+				blk = append(blk, strings.Repeat(" ", pad)+line)
+			}
+			blk = append(blk, "")
+		}
 	}
 
 	blk = append(blk, lipgloss.PlaceHorizontal(lay.leftBoxW, lipgloss.Center,
@@ -212,9 +231,11 @@ func (m Model) renderLyricsFallbackLines(colW, totalH int) []string {
 		return strings.Split(centered, "\n")
 	}
 
+	// 非 Kitty 终端字符较小，放开上下句数限制并按可用高度垂直铺满整屏歌词。
 	active := m.lyricsAnchorIndex()
-	from := maxInt(0, active-m.cfg.LyricsPrevLines)
-	to := minInt(len(m.lyricsLines)-1, active+m.cfg.LyricsNextLines)
+	maxRows := maxInt(3, totalH-4)
+	from := clamp(active-maxRows/2, 0, maxInt(0, len(m.lyricsLines)-maxRows))
+	to := minInt(len(m.lyricsLines)-1, from+maxRows-1)
 
 	var body []string
 	for i := from; i <= to; i++ {
@@ -229,17 +250,16 @@ func (m Model) renderLyricsFallbackLines(colW, totalH int) []string {
 		switch {
 		case i == active:
 			if m.lyricsCursor >= 0 {
-				body = append(body, m.styles.playingText.Render(txt))
+				body = append(body, m.styles.playingText.Render("▶ "+txt))
 			} else {
-				body = append(body, m.styles.title.Render(txt))
+				body = append(body, m.styles.playingText.Render(txt))
 			}
 		case i == active+1 || i == active-1:
+			body = append(body, m.styles.title.Render(txt))
+		case i >= active-3 && i <= active+3:
 			body = append(body, m.styles.subtitle.Render(txt))
 		default:
 			body = append(body, m.styles.muted.Render(txt))
-		}
-		if i < to {
-			body = append(body, "")
 		}
 	}
 	centered := lipgloss.Place(colW, totalH, lipgloss.Center, lipgloss.Center, strings.Join(body, "\n"))
@@ -257,11 +277,11 @@ func (m Model) drawLyricsGraphics() tea.Cmd {
 		}
 	}
 
-	if lay.showCoverCol && m.nowCoverImg != nil {
+	if lay.showCoverCol && lay.coverRows > 0 && m.nowCoverImg != nil {
 		if m.coverProto == ProtoKitty {
 			drawKittyRGB(m.nowCoverImg, lyricsCoverKittyID, lay.coverRow, lay.coverCol, lay.coverCols, lay.coverRows, 1, 480)
 		} else if m.coverProto == ProtoSixel {
-			drawSixelCover(m.nowCoverImg, lay.coverRow, lay.coverCol, lay.coverCols, lay.coverRows)
+			drawSixelCover(m.nowCoverImg, lay.coverRow, lay.coverCol, lay.coverCols, lay.coverRows, m.width, m.height)
 		}
 	} else if m.coverProto == ProtoKitty {
 		deleteKittyCoverByID(lyricsCoverKittyID)

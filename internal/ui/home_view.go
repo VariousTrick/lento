@@ -79,8 +79,8 @@ func (m Model) renderHomeView(innerW, innerH int) string {
 	}
 
 	var detail []string
-	if hasSelected {
-		// 底部详情预览区：按可用宽度自动换行完整展示选中歌单的全称与多行简介。
+	if hasSelected && innerH >= 14 {
+		// 底部详情预览区：按可用宽度自动换行完整展示选中歌单的全称与多行简介（矮终端自动隐藏以保留列表空间）。
 		detail = append(detail, m.styles.muted.Render(strings.Repeat("─", innerW)))
 
 		headText := m.styles.title.Render(selectedCard.Title)

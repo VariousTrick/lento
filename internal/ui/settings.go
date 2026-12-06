@@ -34,7 +34,7 @@ func (m *Model) cycleSetting(delta int) tea.Cmd {
 		backends := []string{"pulseaudio", "alsa"}
 		m.cfg.AudioBackend = nextOption(backends, m.cfg.AudioBackend, delta)
 	case 3:
-		modes := []string{"auto", "kitty", "sixel", "halfblock"}
+		modes := []string{"auto", "kitty", "sixel", "halfblock", "none"}
 		m.cfg.CoverMode = nextOption(modes, m.cfg.CoverMode, delta)
 		m.coverProto = resolveCoverProtocol(m.cfg.CoverMode)
 		m.refreshCoverRender()
