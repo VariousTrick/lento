@@ -1,42 +1,58 @@
 # lento
 
-原生 Linux 终端 Spotify TUI 播放器，基于 Go + Bubble Tea 构建，后台托管 `go-librespot` 实现无广告、320kbps Ogg Vorbis 音频流播放，免除 Spotify Developer App 手动申请流程。
+基于 Go 和 Bubble Tea 的 Linux 终端 Spotify 播放器，通过独立的 `go-librespot` 进程播放音乐。项目使用内置的公开 Spotify Client ID，不要求用户自行创建 Spotify Developer App。
 
 ---
 
 ## 核心特性
 
-- **开箱即用**：内置官方公开 Client ID + PKCE 授权与自动刷新，秒开主界面后异步拉起音频引擎。
-- **多协议高清封面**：支持 Kitty Graphics Protocol、Sixel 与 UTF-8 HalfBlock 三种终端封面渲染，透明面板自动融入终端背景。
-- **中文化元数据与全量浏览**：支持 `zh-CN` / `en` 界面切换与 Spotify 本地化曲目信息，覆盖主页分组清单预览、我的歌单、已点赞歌曲、关注艺人详情、专辑页、待播队列及全网/本地双模式搜索（长歌单按 `/` 自动按需补齐）。
-- **独立全屏沉浸歌词（`L` / `3`）**：支持 Spotify 原生逐行同步歌词与 LRCLIB 兜底；在 Kitty 终端下支持艺人图/封面高斯模糊背景（可调模糊度 0–10）与 1:1 物理像素大字渲染，并支持 `j/k` 选句 `Enter` 跳转播放进度。
-- **Linux 桌面集成**：内置纯 Go MPRIS2 D-Bus 服务（`org.mpris.MediaPlayer2.lento`），支持 KDE / GNOME / Waybar / `playerctl` 与键盘媒体键双向控制。
-- **轻量低耗**：播放状态持久化（随机、循环、音量、界面偏好），待机停表零空转，支持 Header/Body 局部区块渲染缓存。
+- **登录与播放**：使用 PKCE 完成 Spotify 授权并自动刷新令牌；默认请求 320 kbps 音频，可在设置中选择 96、160 或 320 kbps。实际可用音质取决于 Spotify 账号、服务端和网络条件。
+- **主页与曲库**：浏览主页推荐、音乐库中的歌单和专辑、已点赞歌曲、队列，以及从曲目进入的艺人详情和专辑。支持 Spotify 全网搜索与列表本地过滤；过滤未加载完的长列表时会继续请求后续分页。
+- **封面与终端显示**：封面支持 Kitty Graphics Protocol、Sixel 和 UTF-8 HalfBlock；终端面板使用透明背景。
+- **全屏歌词（`L` / `3`）**：优先获取 Spotify 逐行同步歌词，未获取到时尝试 LRCLIB。Kitty 终端配合可用字体可显示物理像素歌词；其他环境使用字符排版降级显示。支持 `j/k` 选句并按 `Enter` 跳转。
+- **Linux 桌面集成**：提供 MPRIS2 D-Bus 服务（`org.mpris.MediaPlayer2.lento`），可与 KDE、GNOME、Waybar 和 `playerctl` 等媒体控件交互。
+- **播放状态与渲染**：保存随机、循环、音量等播放状态；暂停时停止进度定时刷新，普通页面的播放进度按秒刷新。
 
 ---
 
 ## 环境要求
 
 - **操作系统**：Linux（PulseAudio / PipeWire-Pulse 或 ALSA 音频输出）
-- **运行时依赖**：[`go-librespot`](https://github.com/devgianlu/go-librespot)（需位于 `$PATH` 或 `~/.local/bin/go-librespot`）
+- **运行时依赖**：[`go-librespot`](https://github.com/devgianlu/go-librespot) 可执行文件，必须能从 `$PATH` 找到。
 - **可选依赖**：
-  - 支持 Kitty 或 Sixel 图形协议的终端（如 Kitty、WezTerm、Ghostty、foot）以获得高清封面与全屏模糊歌词背景；
-  - 系统安装常见 CJK 字体（如 `noto-fonts-cjk`）用于全屏大字歌词渲染（无字体或非 Kitty 终端自动降级为大留白字符排版）。
+  - 支持 Kitty、Sixel 的终端可显示图形封面；不支持图形协议时使用 HalfBlock 字符封面。
+  - Kitty 终端和可用的 CJK 字体（如 `noto-fonts-cjk`）用于高分辨率歌词文字；缺少字体或不使用 Kitty 时降级为字符排版。
 
 ---
 
 ## 构建与安装
 
-需要 Go 1.24+ 工具链，纯 Go 零 CGO 编译：
+### Arch Linux
+
+[`lento-bin`](https://aur.archlinux.org/packages/lento-bin) 已发布到 AUR。使用 `paru` 或 `yay` 安装：
 
 ```bash
-git clone <your-repo-url> lento
+paru -S lento-bin
+# 或
+yay -S lento-bin
+```
+
+该二进制包面向 `x86_64`，并依赖 `go-librespot`。其他架构请从源码构建。
+
+### 从源码构建
+
+需要 Go 1.27.4 或更新版本：
+
+```bash
+git clone https://github.com/VariousTrick/lento.git
 cd lento
 CGO_ENABLED=0 go build -o lento ./cmd/lento
 install -Dm755 lento ~/.local/bin/lento
 ```
 
-首次运行 `lento` 会自动打开浏览器完成一次 Spotify PKCE 授权，之后凭据保存在 `~/.cache/lento/credentials.json`（权限 `0600`），后续启动免登录直达。
+也可以从 [GitHub Releases](https://github.com/VariousTrick/lento/releases) 下载预构建的 Linux `x86_64` 压缩包。
+
+首次运行时需要通过浏览器完成 Spotify 授权。令牌默认保存在 `~/.cache/lento/credentials.json`，文件权限为 `0600`；后续启动会复用并按需刷新令牌。该路径遵循系统的 XDG 缓存目录设置。
 
 ---
 
@@ -66,7 +82,7 @@ install -Dm755 lento ~/.local/bin/lento
 
 - **主配置文件**：`~/.config/lento/config.toml`（可在 `[4] 设置` 页可视化修改并自动保存）
 - **GraphQL 哈希热修复**：若 Spotify 轮换某个接口哈希，可在 `~/.config/lento/hashes.json` 覆盖对应键值，无需重新编译。
-- **按需性能剖析**：平时零开销；需要排查热点时可通过 `LENTO_PPROF=127.0.0.1:6060 lento` 启动并配合 `go tool pprof` 采集。
+- **按需性能剖析**：可通过 `LENTO_PPROF=127.0.0.1:6060 lento` 启动 pprof HTTP 服务，并用 `go tool pprof` 采集。
 
 ---
 
