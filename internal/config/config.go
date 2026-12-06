@@ -46,8 +46,12 @@ type Config struct {
 	AudioBackend string        `toml:"audio_backend"`
 	CoverMode      string        `toml:"cover_mode"`
 	Language       string        `toml:"language"`
-	ShowTrackLiked bool          `toml:"show_track_liked"`
-	Playback       PlaybackState `toml:"playback"`
+	ShowTrackLiked  bool          `toml:"show_track_liked"`
+	LyricsBg        string        `toml:"lyrics_bg"`
+	LyricsBgBlur    int           `toml:"lyrics_bg_blur"`
+	LyricsPrevLines int           `toml:"lyrics_prev_lines"`
+	LyricsNextLines int           `toml:"lyrics_next_lines"`
+	Playback        PlaybackState `toml:"playback"`
 	Keys         Keybindings   `toml:"keybindings"`
 }
 
@@ -77,8 +81,12 @@ func Default() (*Config, error) {
 		DeviceName:   DefaultDeviceName,
 		Bitrate:      320,
 		AudioBackend: "pulseaudio",
-		CoverMode:    "auto",
-		Language:     "auto",
+		CoverMode:       "auto",
+		Language:        "auto",
+		LyricsBg:        "artist",
+		LyricsBgBlur:    6,
+		LyricsPrevLines: 1,
+		LyricsNextLines: 2,
 		Playback: PlaybackState{
 			Shuffle:    false,
 			RepeatMode: 0,
@@ -140,6 +148,24 @@ func (c *Config) normalize() {
 	}
 	if c.Language == "" {
 		c.Language = "auto"
+	}
+	if c.LyricsBg != "artist" && c.LyricsBg != "cover" && c.LyricsBg != "off" {
+		c.LyricsBg = "artist"
+	}
+	if c.LyricsBgBlur < 0 {
+		c.LyricsBgBlur = 0
+	} else if c.LyricsBgBlur > 10 {
+		c.LyricsBgBlur = 10
+	}
+	if c.LyricsPrevLines < 0 {
+		c.LyricsPrevLines = 0
+	} else if c.LyricsPrevLines > 10 {
+		c.LyricsPrevLines = 10
+	}
+	if c.LyricsNextLines < 0 {
+		c.LyricsNextLines = 0
+	} else if c.LyricsNextLines > 10 {
+		c.LyricsNextLines = 10
 	}
 	if c.Playback.Volume < 0 || c.Playback.Volume > 100 {
 		c.Playback.Volume = 100

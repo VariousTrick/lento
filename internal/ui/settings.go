@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -9,7 +10,7 @@ import (
 	"lento/internal/i18n"
 )
 
-const settingsItemCount = 6
+const settingsItemCount = 10
 
 func (m *Model) cycleSetting(delta int) tea.Cmd {
 	switch m.settingCursor {
@@ -40,6 +41,15 @@ func (m *Model) cycleSetting(delta int) tea.Cmd {
 	case 4:
 		m.cfg.ShowTrackLiked = !m.cfg.ShowTrackLiked
 	case 5:
+		bgs := []string{"artist", "cover", "off"}
+		m.cfg.LyricsBg = nextOption(bgs, m.cfg.LyricsBg, delta)
+	case 6:
+		m.cfg.LyricsBgBlur = clamp(m.cfg.LyricsBgBlur+delta, 0, 10)
+	case 7:
+		m.cfg.LyricsPrevLines = clamp(m.cfg.LyricsPrevLines+delta, 0, 10)
+	case 8:
+		m.cfg.LyricsNextLines = clamp(m.cfg.LyricsNextLines+delta, 0, 10)
+	case 9:
 		// 退出登录：清除本地凭据并安全退出程序，下次启动重新授权或切换账号。
 		if m.tokenMgr != nil {
 			_ = m.tokenMgr.Logout()
@@ -79,6 +89,19 @@ func (m Model) renderSettingsContent(innerW int) string {
 	if m.cfg.ShowTrackLiked {
 		likedState = m.msg.StateOn
 	}
+	blurVal := fmt.Sprintf("%d / 10", m.cfg.LyricsBgBlur)
+	if m.settingEditing && m.settingCursor == 6 {
+		blurVal = m.settingInput + "_"
+	}
+	prevVal := fmt.Sprintf("%d", m.cfg.LyricsPrevLines)
+	if m.settingEditing && m.settingCursor == 7 {
+		prevVal = m.settingInput + "_"
+	}
+	nextVal := fmt.Sprintf("%d", m.cfg.LyricsNextLines)
+	if m.settingEditing && m.settingCursor == 8 {
+		nextVal = m.settingInput + "_"
+	}
+
 	rows := []struct {
 		label string
 		value string
@@ -88,12 +111,16 @@ func (m Model) renderSettingsContent(innerW int) string {
 		{m.msg.SettingBackend, m.cfg.AudioBackend},
 		{m.msg.SettingCover, fmt.Sprintf("%s (%s)", m.cfg.CoverMode, m.coverProto)},
 		{m.msg.SettingShowLiked, likedState},
+		{m.msg.SettingLyricsBg, m.cfg.LyricsBg},
+		{m.msg.SettingLyricsBgBlur, blurVal + "  (Enter/0-9)"},
+		{m.msg.SettingLyricsPrev, prevVal + "  (Enter/0-9)"},
+		{m.msg.SettingLyricsNext, nextVal + "  (Enter/0-9)"},
 		{m.msg.SettingAccount, m.msg.SettingLogoutAct},
 	}
 
 	for i, r := range rows {
 		text := padRight(r.label, 24) + "◀ " + padRight(r.value, 32) + " ▶"
-		if i == 5 {
+		if i == 9 {
 			text = padRight(r.label, 24) + r.value
 		}
 		if i == m.settingCursor && m.focus == focusMain {
@@ -115,4 +142,45 @@ func (m Model) renderSettingsContent(innerW int) string {
 		m.cfg.Keys.Search, m.cfg.Keys.Next, m.cfg.Keys.Prev, m.cfg.Keys.Quit,
 	)))
 	return strings.Join(lines, "\n")
+}
+
+// handleSettingNumberKey 处理设置项中的行内数字输入（歌词上文/下文显示句数）。
+func (m Model) handleSettingNumberKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	k := msg.String()
+	switch k {
+	case "esc":
+		m.settingEditing = false
+		m.settingInput = ""
+		return m, nil
+	case "backspace":
+		if len(m.settingInput) > 0 {
+			m.settingInput = m.settingInput[:len(m.settingInput)-1]
+		}
+		return m, nil
+	case "enter":
+		m.settingEditing = false
+		if m.settingInput != "" {
+			if n, err := strconv.Atoi(m.settingInput); err == nil {
+				n = clamp(n, 0, 10)
+				if m.settingCursor == 6 {
+					m.cfg.LyricsBgBlur = n
+				} else if m.settingCursor == 7 {
+					m.cfg.LyricsPrevLines = n
+				} else if m.settingCursor == 8 {
+					m.cfg.LyricsNextLines = n
+				}
+				if err := m.cfg.Save(); err != nil {
+					m.statusErr = err.Error()
+				} else {
+					m.settingNotice = m.msg.SettingsSaved
+				}
+			}
+		}
+		m.settingInput = ""
+		return m, nil
+	}
+	if len(k) == 1 && k[0] >= '0' && k[0] <= '9' && len(m.settingInput) < 2 {
+		m.settingInput += k
+	}
+	return m, nil
 }

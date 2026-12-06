@@ -132,8 +132,10 @@ type Model struct {
 	toast         string
 	toastUntil    time.Time
 	errUntil      time.Time
-	settingCursor int
-	settingNotice string
+	settingCursor  int
+	settingNotice  string
+	settingEditing bool
+	settingInput   string
 
 	// 播放引擎状态与封面渲染
 	backendStarting bool
@@ -145,13 +147,16 @@ type Model struct {
 	nowAudio        string
 	nowCoverURL      string
 	nowCoverImg      image.Image
+	nowArtistBgURL   string
+	nowArtistBgImg   image.Image
 	nowCoverArt      string
 	nowMiniCoverArt  string
 	coverProto       CoverProtocol
-	playing         bool
-	shuffle         bool
-	shuffleSynced   bool
-	repeatMode      int // 0=关闭 1=列表循环 2=单曲循环
+	playing          bool
+	shuffle          bool
+	shuffleSynced    bool
+	repeatMode       int // 0=关闭 1=列表循环 2=单曲循环
+	lastLyricsActive int
 	posMs           int64
 	durationMs      int64
 	lastSyncAt      time.Time
@@ -223,6 +228,28 @@ type lyricsLoadedMsg struct {
 
 type localizedTrackMsg struct {
 	track spotify.Track
+}
+
+type artistBgLoadedMsg struct {
+	artistURI string
+	url       string
+	img       image.Image
+}
+
+type lyricsBgPreparedMsg struct {
+	key  string
+	img  *image.RGBA
+	w, h int
+}
+
+type lyricsTextPreparedMsg struct {
+	key                  string
+	img                  *image.RGBA
+	row, col, cols, rows int
+}
+
+type backendErrMsg struct {
+	err error
 }
 
 type drawGraphicMsg struct{}
@@ -342,6 +369,13 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.lastSyncAt = time.Time(msg)
 		}
+		if m.view == viewLyrics && m.coverProto == ProtoKitty && len(m.lyricsLines) > 0 {
+			active := lyrics.ActiveIndex(m.lyricsLines, m.posMs)
+			if active != m.lastLyricsActive {
+				m.lastLyricsActive = active
+				return m, tea.Batch(m.cmdTick(), m.scheduleGraphicRedraw())
+			}
+		}
 		return m, m.cmdTick()
 
 	case libraryLoadedMsg:
@@ -395,6 +429,7 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 		m.artistTop = 0
 		m.view = viewArtist
 		m.focus = focusMain
+		m.cleanupLeftoverKittyLayers(viewArtist)
 		return m, m.scheduleGraphicRedraw()
 
 	case lyricsLoadedMsg:
@@ -402,6 +437,9 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 			m.lyricsLoading = false
 			m.lyricsLines = msg.lines
 			m.lyricsSource = msg.source
+			if m.view == viewLyrics {
+				return m, m.scheduleGraphicRedraw()
+			}
 		}
 		return m, nil
 
@@ -429,17 +467,27 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 			m.trackTop = 0
 			m.view = viewPlaylist
 			m.focus = focusMain
-			if msg.kind == spotify.KindLiked {
-				return m, m.scheduleGraphicRedraw()
+			m.cleanupLeftoverKittyLayers(viewPlaylist)
+			if msg.kind != spotify.KindLiked && m.cfg.ShowTrackLiked {
+				return m, tea.Batch(m.cmdCheckTracksLiked(msg.tracks), m.scheduleGraphicRedraw())
 			}
-			return m, tea.Batch(m.cmdCheckTracksLiked(msg.tracks), m.scheduleGraphicRedraw())
+			return m, m.scheduleGraphicRedraw()
+		}
+		if msg.contextURI != m.contextURI || msg.kind != m.listKind {
+			return m, nil
 		}
 		m.tracks = append(m.tracks, msg.tracks...)
 		m.listTotal = msg.total
-		if msg.kind == spotify.KindLiked {
-			return m, nil
+		var cmds []tea.Cmd
+		if msg.kind != spotify.KindLiked && m.cfg.ShowTrackLiked {
+			cmds = append(cmds, m.cmdCheckTracksLiked(msg.tracks))
 		}
-		return m, m.cmdCheckTracksLiked(msg.tracks)
+		// 若用户正在使用 / 本地过滤，按需自动链式拉全剩余分页以便搜索全歌单。
+		if (m.filtering || m.filterInput.Value() != "") && len(m.tracks) < m.listTotal && len(msg.tracks) > 0 {
+			m.loadingMore = true
+			cmds = append(cmds, m.cmdLoadCollection(m.listTitle, m.contextURI, m.listKind, len(m.tracks)))
+		}
+		return m, tea.Batch(cmds...)
 
 	case searchLoadedMsg:
 		m.loading = false
@@ -486,6 +534,7 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case localizedTrackMsg:
+		var cmds []tea.Cmd
 		if msg.track.URI == m.nowURI {
 			m.nowName = msg.track.Name
 			if msg.track.Artist != "" {
@@ -493,10 +542,53 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if msg.track.ArtistURI != "" {
 				m.nowArtistURI = msg.track.ArtistURI
+				// 仅在处于全屏歌词页且需要艺人模糊背景时才按需拉取艺人详情与图片。
+				if m.view == viewLyrics && m.cfg.LyricsBg == "artist" && m.nowArtistBgImg == nil {
+					cmds = append(cmds, m.cmdFetchArtistBg(m.nowArtistURI))
+				}
 			}
 			if msg.track.Album != "" {
 				m.nowAlbum = msg.track.Album
 			}
+		}
+		return m, tea.Batch(cmds...)
+
+	case artistBgLoadedMsg:
+		if msg.artistURI == m.nowArtistURI && msg.img != nil {
+			m.nowArtistBgURL = msg.url
+			m.nowArtistBgImg = msg.img
+			if m.view == viewLyrics {
+				return m, m.scheduleGraphicRedraw()
+			}
+		}
+		return m, nil
+
+	case lyricsBgPreparedMsg:
+		if msg.key == pendingLyricsBgKey {
+			pendingLyricsBgKey = ""
+		}
+		if m.view == viewLyrics && m.coverProto == ProtoKitty && msg.img != nil {
+			drawKittyRGBA(msg.img, lyricsBgKittyID, 1, 1, msg.w, msg.h, -1)
+			lastLyricsBgKey = msg.key
+		}
+		return m, nil
+
+	case lyricsTextPreparedMsg:
+		if msg.key == pendingLyricsTextKey {
+			pendingLyricsTextKey = ""
+		}
+		if m.view == viewLyrics && m.coverProto == ProtoKitty && msg.img != nil {
+			drawKittyRGBA(msg.img, lyricsTextKittyID, msg.row, msg.col, msg.cols, msg.rows, 1)
+			lastLyricsTextKey = msg.key
+		}
+		return m, nil
+
+	case backendErrMsg:
+		if msg.err != nil {
+			m.statusErr = msg.err.Error()
+			m.errUntil = time.Now().Add(5 * time.Second)
+		} else {
+			m.statusErr = ""
 		}
 		return m, nil
 
@@ -509,8 +601,8 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case drawGraphicMsg:
-		m.drawCoverGraphicIfVisible()
-		return m, nil
+		cmd := m.drawCoverGraphicIfVisible()
+		return m, cmd
 
 	case playerEventMsg:
 		cmd := m.applyPlayerEvent(msg.ev)
@@ -532,8 +624,16 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.filtering {
 		return m.handleFilterKey(msg)
 	}
+	if m.settingEditing {
+		return m.handleSettingNumberKey(msg)
+	}
 
 	key := msg.String()
+	if m.focus == focusMain && m.view == viewSettings && m.settingCursor >= 6 && m.settingCursor <= 8 && len(key) == 1 && key[0] >= '0' && key[0] <= '9' {
+		m.settingEditing = true
+		m.settingInput = key
+		return m, nil
+	}
 	if m.showHelp {
 		if key == "?" || key == "esc" || key == "q" {
 			m.showHelp = false
@@ -555,12 +655,17 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.searching = true
 		m.searchInput.Focus()
 		m.view = viewSearch
-		return m, textinput.Blink
+		m.cleanupLeftoverKittyLayers(viewSearch)
+		return m, tea.Batch(textinput.Blink, m.scheduleGraphicRedraw())
 	}
 	if key == "/" {
 		if m.focus == focusLibrary || m.view == viewPlaylist || m.view == viewSearch || m.view == viewQueue {
 			m.filtering = true
 			m.filterInput.Focus()
+			if m.focus == focusMain && m.view == viewPlaylist && len(m.tracks) < m.listTotal && !m.loadingMore && m.contextURI != "" {
+				m.loadingMore = true
+				return m, tea.Batch(textinput.Blink, m.cmdLoadCollection(m.listTitle, m.contextURI, m.listKind, len(m.tracks)))
+			}
 			return m, textinput.Blink
 		}
 		return m, nil
@@ -584,22 +689,13 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if key == m.cfg.Keys.PlayPause {
-		if m.backend != nil {
-			_ = m.backend.PlayPause(m.ctx)
-		}
-		return m, nil
+		return m, m.cmdBackendExec(func(b player.Backend) error { return b.PlayPause(m.ctx) })
 	}
 	if key == m.cfg.Keys.Next {
-		if m.backend != nil {
-			_ = m.backend.Next(m.ctx)
-		}
-		return m, nil
+		return m, m.cmdBackendExec(func(b player.Backend) error { return b.Next(m.ctx) })
 	}
 	if key == m.cfg.Keys.Prev {
-		if m.backend != nil {
-			_ = m.backend.Prev(m.ctx)
-		}
-		return m, nil
+		return m, m.cmdBackendExec(func(b player.Backend) error { return b.Prev(m.ctx) })
 	}
 	if key == m.cfg.Keys.ToggleLeft {
 		m.hideLeft = !m.hideLeft
@@ -619,20 +715,20 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.scheduleGraphicRedraw()
 	case "2":
 		m.switchMainView(viewQueue)
-		return m, m.cmdLoadQueue()
+		return m, tea.Batch(m.cmdLoadQueue(), m.scheduleGraphicRedraw())
 	case "3":
 		m.switchMainView(viewLyrics)
-		return m, tea.Batch(m.ensureLyricsLoaded(), m.scheduleGraphicRedraw())
+		return m, tea.Batch(m.ensureLyricsLoaded(), m.ensureArtistBgLoaded(), m.scheduleGraphicRedraw())
 	case "4":
 		m.switchMainView(viewSettings)
-		return m, nil
+		return m, m.scheduleGraphicRedraw()
 	case "L":
 		if m.view == viewLyrics {
 			m.popHistory()
-		} else {
-			m.switchMainView(viewLyrics)
+			return m, m.scheduleGraphicRedraw()
 		}
-		return m, tea.Batch(m.ensureLyricsLoaded(), m.scheduleGraphicRedraw())
+		m.switchMainView(viewLyrics)
+		return m, tea.Batch(m.ensureLyricsLoaded(), m.ensureArtistBgLoaded(), m.scheduleGraphicRedraw())
 	case "tab":
 		if m.focus == focusLibrary {
 			m.focus = focusMain
@@ -645,11 +741,12 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.cfg.Playback.Shuffle = m.shuffle
 		_ = m.cfg.Save()
 		if m.backend != nil {
-			_ = m.backend.SetShuffle(m.ctx, m.shuffle)
+			enabled := m.shuffle
 			if m.nowURI != "" {
 				m.shuffleSynced = true
-				return m, m.cmdDelayedQueueLoad()
+				return m, m.cmdApplyShuffle(enabled)
 			}
+			return m, m.cmdBackendExec(func(b player.Backend) error { return b.SetShuffle(m.ctx, enabled) })
 		}
 		return m, nil
 	case "r":
@@ -657,7 +754,11 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.cfg.Playback.RepeatMode = m.repeatMode
 		_ = m.cfg.Save()
 		if m.backend != nil {
-			m.applyRepeatModeToBackend()
+			mode := m.repeatMode
+			return m, m.cmdBackendExec(func(b player.Backend) error {
+				applyRepeatMode(m.ctx, b, mode)
+				return nil
+			})
 		}
 		return m, nil
 	case "a":
@@ -670,18 +771,14 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.volume = maxInt(0, m.volume-5)
 		m.cfg.Playback.Volume = m.volume
 		_ = m.cfg.Save()
-		if m.backend != nil {
-			_ = m.backend.SetVolume(m.ctx, m.volume)
-		}
-		return m, nil
+		vol := m.volume
+		return m, m.cmdBackendExec(func(b player.Backend) error { return b.SetVolume(m.ctx, vol) })
 	case "=", "+":
 		m.volume = minInt(100, m.volume+5)
 		m.cfg.Playback.Volume = m.volume
 		_ = m.cfg.Save()
-		if m.backend != nil {
-			_ = m.backend.SetVolume(m.ctx, m.volume)
-		}
-		return m, nil
+		vol := m.volume
+		return m, m.cmdBackendExec(func(b player.Backend) error { return b.SetVolume(m.ctx, vol) })
 	case "f":
 		if m.focus == focusLibrary {
 			m.libFilter = (m.libFilter + 1) % 3
@@ -795,6 +892,19 @@ func (m *Model) clearListFilter() {
 	m.filterInput.SetValue("")
 }
 
+func (m Model) cleanupLeftoverKittyLayers(nextView mainView) {
+	if m.coverProto != ProtoKitty {
+		return
+	}
+	if nextView != viewHome {
+		deleteKittyCoverRange(homeKittyBaseID, homeKittyMaxID)
+		lastDrawnHome = nil
+	}
+	if nextView != viewLyrics {
+		clearLyricsKittyLayers()
+	}
+}
+
 func (m *Model) switchMainView(v mainView) {
 	if m.view != v {
 		m.pushHistory()
@@ -802,6 +912,7 @@ func (m *Model) switchMainView(v mainView) {
 	m.clearListFilter()
 	m.view = v
 	m.focus = focusMain
+	m.cleanupLeftoverKittyLayers(v)
 }
 
 func (m *Model) pushHistory() {
@@ -840,6 +951,7 @@ func (m *Model) popHistory() bool {
 	m.trackCursor = snap.trackCursor
 	m.trackTop = snap.trackTop
 	m.homeCursor = snap.homeCursor
+	m.cleanupLeftoverKittyLayers(snap.view)
 	return true
 }
 
@@ -930,15 +1042,18 @@ func (m Model) handleEnter() (tea.Model, tea.Cmd) {
 		return m, m.cmdLoadCollection(card.Title, card.URI, card.Kind, 0)
 
 	case viewSettings:
+		if m.settingCursor >= 6 && m.settingCursor <= 8 {
+			m.settingEditing = true
+			m.settingInput = ""
+			return m, nil
+		}
 		return m, m.cycleSetting(1)
 
 	case viewQueue:
 		queue := m.filteredQueue()
 		if m.queueCursor >= 0 && m.queueCursor < len(queue) && m.backend != nil {
-			if err := m.backend.SkipTo(m.ctx, queue[m.queueCursor].URI); err != nil {
-				m.statusErr = err.Error()
-				m.errUntil = time.Now().Add(5 * time.Second)
-			}
+			uri := queue[m.queueCursor].URI
+			return m, m.cmdBackendExec(func(b player.Backend) error { return b.SkipTo(m.ctx, uri) })
 		}
 		return m, nil
 
@@ -961,12 +1076,7 @@ func (m Model) handleEnter() (tea.Model, tea.Cmd) {
 			ctxURI = tr.URI
 			offsetURI = ""
 		}
-		if err := m.backend.PlayContext(m.ctx, ctxURI, offsetURI); err != nil {
-			m.statusErr = err.Error()
-			m.errUntil = time.Now().Add(5 * time.Second)
-		} else {
-			m.statusErr = ""
-		}
+		return m, m.cmdBackendExec(func(b player.Backend) error { return b.PlayContext(m.ctx, ctxURI, offsetURI) })
 
 	case viewArtist:
 		if m.artistDetail == nil {
@@ -976,10 +1086,7 @@ func (m Model) handleEnter() (tea.Model, tea.Cmd) {
 		if m.artistCursor < topLen {
 			if m.backend != nil {
 				tr := m.artistDetail.TopTracks[m.artistCursor]
-				if err := m.backend.PlayContext(m.ctx, tr.URI, ""); err != nil {
-					m.statusErr = err.Error()
-					m.errUntil = time.Now().Add(5 * time.Second)
-				}
+				return m, m.cmdBackendExec(func(b player.Backend) error { return b.PlayContext(m.ctx, tr.URI, "") })
 			}
 			return m, nil
 		}
@@ -1014,6 +1121,9 @@ func (m *Model) applyPlayerEvent(ev player.Event) tea.Cmd {
 		m.nowName = ev.TrackName
 		m.nowArtist = ev.Artist
 		m.nowArtistURI = ""
+		m.nowArtistBgURL = ""
+		m.nowArtistBgImg = nil
+		m.lastLyricsActive = -1
 		m.nowAlbum = ev.Album
 		m.nowAudio = ev.AudioInfo
 		m.posMs = ev.PositionMs
@@ -1023,7 +1133,6 @@ func (m *Model) applyPlayerEvent(ev player.Event) tea.Cmd {
 		m.lyricsTrackURI = ""
 		m.lyricsSource = ""
 		cmds := []tea.Cmd{
-			m.cmdLoadQueue(),
 			m.cmdDelayedQueueLoad(),
 			m.cmdFetchLocalizedTrack(ev.TrackURI),
 			m.cmdCheckSingleLiked(ev.TrackURI),
@@ -1050,7 +1159,10 @@ func (m *Model) applyPlayerEvent(ev player.Event) tea.Cmd {
 	case player.EventPlaying:
 		m.playing = true
 		m.lastSyncAt = time.Now()
-		cmds := []tea.Cmd{m.cmdLoadQueue(), m.cmdDelayedQueueLoad()}
+		var cmds []tea.Cmd
+		if len(m.queue) == 0 {
+			cmds = append(cmds, m.cmdLoadQueue())
+		}
 		if !m.shuffleSynced && m.shuffle && m.backend != nil {
 			m.shuffleSynced = true
 			cmds = append(cmds, m.cmdApplyShuffle(true))
@@ -1093,16 +1205,33 @@ func (m Model) applyRepeatModeToBackend() {
 	if m.backend == nil {
 		return
 	}
-	switch m.repeatMode {
+	applyRepeatMode(m.ctx, m.backend, m.repeatMode)
+}
+
+func applyRepeatMode(ctx context.Context, b player.Backend, mode int) {
+	if b == nil {
+		return
+	}
+	switch mode {
 	case 0:
-		_ = m.backend.SetRepeat(m.ctx, false)
-		_ = m.backend.SetRepeatTrack(m.ctx, false)
+		_ = b.SetRepeat(ctx, false)
+		_ = b.SetRepeatTrack(ctx, false)
 	case 1:
-		_ = m.backend.SetRepeatTrack(m.ctx, false)
-		_ = m.backend.SetRepeat(m.ctx, true)
+		_ = b.SetRepeatTrack(ctx, false)
+		_ = b.SetRepeat(ctx, true)
 	case 2:
-		_ = m.backend.SetRepeat(m.ctx, false)
-		_ = m.backend.SetRepeatTrack(m.ctx, true)
+		_ = b.SetRepeat(ctx, false)
+		_ = b.SetRepeatTrack(ctx, true)
+	}
+}
+
+func (m Model) cmdBackendExec(fn func(player.Backend) error) tea.Cmd {
+	if m.backend == nil {
+		return nil
+	}
+	b := m.backend
+	return func() tea.Msg {
+		return backendErrMsg{err: fn(b)}
 	}
 }
 
@@ -1124,26 +1253,26 @@ func (m *Model) refreshCoverRender() {
 	m.lyricsCoverArt = emptyPlaceholder(28, 14)
 }
 
-func (m Model) drawCoverGraphicIfVisible() {
+func (m Model) drawCoverGraphicIfVisible() tea.Cmd {
 	if m.showHelp || m.coverProto == ProtoHalfBlock {
-		return
+		return nil
 	}
 
-	// 独立歌词页左侧大封面（imageID=1）
+	// 独立全屏歌词页（模糊背景 + 左侧大封面 + 右侧大字歌词）
 	if m.view == viewLyrics {
 		if m.coverProto == ProtoKitty {
 			deleteKittyCoverRange(homeKittyBaseID, homeKittyMaxID)
+			deleteKittyCoverByID(2)
 			lastDrawnHome = nil
 		}
-		if m.nowCoverImg != nil && m.width >= 80 {
-			if m.coverProto == ProtoKitty {
-				drawKittyCover(m.nowCoverImg, 1, 5, 3, 28, 14)
-			} else if m.coverProto == ProtoSixel {
-				drawSixelCover(m.nowCoverImg, 5, 3, 28, 14)
-			}
-		}
-	} else {
-		// 1. 右栏大封面（imageID=1）
+		return m.drawLyricsGraphics()
+	}
+
+	if m.coverProto == ProtoKitty {
+		clearLyricsKittyLayers()
+	}
+
+	// 1. 右栏大封面（imageID=1）
 		if m.nowCoverImg != nil && !m.hideRight && m.width >= 120 {
 			col := m.width - 27
 			row := 7
@@ -1181,7 +1310,6 @@ func (m Model) drawCoverGraphicIfVisible() {
 			deleteKittyCoverRange(homeKittyBaseID, homeKittyMaxID)
 			lastDrawnHome = nil
 		}
-	}
 
 	// 3. 底栏左侧小封面（imageID=2）
 	if m.nowCoverImg != nil && m.width >= 60 && m.height >= 10 {
@@ -1193,6 +1321,7 @@ func (m Model) drawCoverGraphicIfVisible() {
 			drawSixelCover(m.nowCoverImg, miniRow, miniCol, 8, 4)
 		}
 	}
+	return nil
 }
 
 func (m Model) redrawIfHome() tea.Cmd {
@@ -1393,6 +1522,30 @@ func (m Model) cmdFetchCover(url string) tea.Cmd {
 			return nil
 		}
 		return coverLoadedMsg{url: url, img: img}
+	}
+}
+
+func (m Model) ensureArtistBgLoaded() tea.Cmd {
+	if m.cfg.LyricsBg != "artist" || m.nowArtistURI == "" || m.nowArtistBgImg != nil {
+		return nil
+	}
+	return m.cmdFetchArtistBg(m.nowArtistURI)
+}
+
+func (m Model) cmdFetchArtistBg(artistURI string) tea.Cmd {
+	if !strings.HasPrefix(artistURI, "spotify:artist:") {
+		return nil
+	}
+	return func() tea.Msg {
+		detail, err := m.data.GetArtistDetail(m.ctx, artistURI)
+		if err != nil || detail == nil || detail.BackgroundURL == "" {
+			return nil
+		}
+		img, err := fetchCoverImage(m.ctx, detail.BackgroundURL)
+		if err != nil {
+			return nil
+		}
+		return artistBgLoadedMsg{artistURI: artistURI, url: detail.BackgroundURL, img: img}
 	}
 }
 

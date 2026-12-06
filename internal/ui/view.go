@@ -16,6 +16,9 @@ func (m Model) View() string {
 	if m.showHelp {
 		return m.renderHelpModal()
 	}
+	if m.view == viewLyrics {
+		return m.renderLyricsPage(m.width, m.height)
+	}
 
 	header := m.renderHeader()
 	footer := m.renderFooter()
