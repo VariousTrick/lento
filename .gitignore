@@ -1,0 +1,11 @@
+# 编译产物与临时文件
+/lento
+/lento-*
+*.log
+*.tmp
+*.bak
+
+# 本地凭据与运行时缓存
+credentials.json
+step0_token.json
+.cache/
