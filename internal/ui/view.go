@@ -23,27 +23,31 @@ func (m Model) View() string {
 }
 
 func (m Model) renderHeader() string {
-	homeTab := m.styles.tabNormal.Render("[1] " + m.msg.NavHome)
-	if m.view == viewHome {
-		homeTab = m.styles.tabActive.Render("[1] " + m.msg.NavHome)
-	}
-	queueTab := m.styles.tabNormal.Render("[2] " + m.msg.NavQueue)
-	if m.view == viewQueue {
-		queueTab = m.styles.tabActive.Render("[2] " + m.msg.NavQueue)
+	tab := func(num int, label string, active bool) string {
+		txt := fmt.Sprintf("[%d] %s", num, label)
+		if active {
+			return m.styles.tabActive.Render(txt)
+		}
+		return m.styles.tabNormal.Render(txt)
 	}
 
-	searchBox := m.styles.muted.Render("/ " + m.msg.SearchPlaceholder)
+	homeTab := tab(1, m.msg.NavHome, m.view == viewHome)
+	queueTab := tab(2, m.msg.NavQueue, m.view == viewQueue)
+	setTab := tab(3, m.msg.NavSettings, m.view == viewSettings)
+
+	searchBox := m.styles.muted.Render("🔍 " + m.msg.SearchPlaceholder)
 	if m.searching {
 		searchBox = m.searchInput.View()
 	} else if m.view == viewSearch && m.searchInput.Value() != "" {
-		searchBox = m.styles.title.Render("/ " + m.searchInput.Value())
+		searchBox = m.styles.title.Render("🔍 " + m.searchInput.Value())
 	}
 
-	left := lipgloss.JoinHorizontal(lipgloss.Center, homeTab, " ", queueTab, "   ", searchBox)
+	left := lipgloss.JoinHorizontal(lipgloss.Center, homeTab, " ", queueTab, " ", setTab, "   ", searchBox)
 	right := m.styles.playingText.Render("♪ lento")
-	gap := maxInt(1, m.width-lipgloss.Width(left)-lipgloss.Width(right)-2)
+	innerW := maxInt(20, m.width-4)
+	gap := maxInt(1, innerW-lipgloss.Width(left)-lipgloss.Width(right))
 	row := left + strings.Repeat(" ", gap) + right
-	return m.styles.header.Width(m.width).Render(row)
+	return m.styles.header.Width(m.width - 2).Render(row)
 }
 
 func (m Model) renderBody(bodyH int) string {
@@ -60,7 +64,6 @@ func (m Model) renderBody(bodyH int) string {
 	}
 	mainW := maxInt(20, m.width-leftW-rightW)
 
-	// 极窄窗口下若用户聚焦左栏，只渲染左栏。
 	if !showLeft && m.focus == focusLibrary {
 		return m.renderLibraryPanel(m.width, bodyH)
 	}
@@ -131,7 +134,9 @@ func (m Model) renderMainPanel(w, h int) string {
 	case m.view == viewHome:
 		content = m.renderHomeContent(innerW, innerH)
 	case m.view == viewQueue:
-		content = m.styles.muted.Render(m.msg.QueueEmpty)
+		content = m.renderQueueContent(innerW, innerH)
+	case m.view == viewSettings:
+		content = m.renderSettingsContent(innerW)
 	case m.view == viewSearch && len(m.tracks) == 0:
 		content = m.styles.muted.Render(m.msg.SearchEmpty)
 	default:
@@ -151,42 +156,86 @@ func (m Model) renderHomeContent(innerW, innerH int) string {
 	}
 
 	cols := 2
-	if innerW >= 80 {
+	if innerW >= 84 {
 		cols = 3
 	}
-	cardW := maxInt(16, (innerW-(cols-1))/cols-2)
+	cardW := maxInt(18, (innerW-(cols-1)*2)/cols)
 
-	var blocks []string
+	var allLines []string
+	cursorLine := 0
 	globalIdx := 0
-	for _, sec := range m.homeSections {
+
+	for sIdx, sec := range m.homeSections {
+		if sIdx > 0 {
+			allLines = append(allLines, "")
+		}
 		if sec.Title != "" {
-			blocks = append(blocks, m.styles.title.Render(truncateWidth(sec.Title, innerW)))
+			allLines = append(allLines, m.styles.title.Render("▎ "+truncateWidth(sec.Title, innerW-2)))
 		}
 		var rowCards []string
+		rowHasCursor := false
 		for _, c := range sec.Cards {
-			title := truncateWidth(c.Title, cardW-2)
-			sub := truncateWidth(c.Subtitle, cardW-2)
+			title := truncateWidth(c.Title, cardW-3)
+			sub := truncateWidth(c.Subtitle, cardW-3)
+			if sub == "" {
+				sub = " "
+			}
 			body := m.styles.title.Render(title) + "\n" + m.styles.muted.Render(sub)
 			style := m.styles.card
 			if globalIdx == m.homeCursor && m.focus == focusMain {
 				style = m.styles.cardFocus
+				rowHasCursor = true
 			}
 			rowCards = append(rowCards, style.Width(cardW).Render(body))
 			globalIdx++
 			if len(rowCards) == cols {
-				blocks = append(blocks, lipgloss.JoinHorizontal(lipgloss.Top, rowCards...))
+				if rowHasCursor {
+					cursorLine = len(allLines)
+				}
+				joinedRow := lipgloss.JoinHorizontal(lipgloss.Top, rowCards...)
+				allLines = append(allLines, strings.Split(joinedRow, "\n")...)
 				rowCards = nil
+				rowHasCursor = false
 			}
 		}
 		if len(rowCards) > 0 {
-			blocks = append(blocks, lipgloss.JoinHorizontal(lipgloss.Top, rowCards...))
+			if rowHasCursor {
+				cursorLine = len(allLines)
+			}
+			joinedRow := lipgloss.JoinHorizontal(lipgloss.Top, rowCards...)
+			allLines = append(allLines, strings.Split(joinedRow, "\n")...)
 		}
 	}
 
-	joined := strings.Join(blocks, "\n")
-	lines := strings.Split(joined, "\n")
-	if len(lines) > innerH {
-		lines = lines[:innerH]
+	start := scrollOffset(cursorLine, innerH, len(allLines))
+	end := minInt(len(allLines), start+innerH)
+	return strings.Join(allLines[start:end], "\n")
+}
+
+func (m Model) renderQueueContent(innerW, innerH int) string {
+	var lines []string
+	lines = append(lines, m.styles.title.Render(truncateWidth(m.msg.NavQueue, innerW))+"  "+
+		m.styles.muted.Render(fmt.Sprintf(m.msg.TracksCount, len(m.queue))))
+	lines = append(lines, m.styles.muted.Render(strings.Repeat("─", innerW)))
+
+	if len(m.queue) == 0 {
+		lines = append(lines, m.styles.muted.Render(m.msg.QueueEmpty))
+		return strings.Join(lines, "\n")
+	}
+
+	maxRows := maxInt(1, innerH-len(lines))
+	start := scrollOffset(m.queueCursor, maxRows, len(m.queue))
+	for i := start; i < len(m.queue) && i < start+maxRows; i++ {
+		q := m.queue[i]
+		row := padRight(fmt.Sprintf("%2d", i+1), 4) +
+			padRight(q.Name, (innerW-12)*55/100) + " " +
+			padRight(q.Artist, (innerW-12)*35/100) + " " +
+			padRight(formatMs(q.DurationMs), 6)
+		if i == m.queueCursor && m.focus == focusMain {
+			lines = append(lines, m.styles.selectedRow.Render(row))
+		} else {
+			lines = append(lines, m.styles.subtitle.Render(row))
+		}
 	}
 	return strings.Join(lines, "\n")
 }
@@ -197,8 +246,12 @@ func (m Model) renderTrackTable(innerW, innerH int) string {
 	if headerTitle == "" {
 		headerTitle = m.msg.NavHome
 	}
-	lines = append(lines, m.styles.title.Render(truncateWidth(headerTitle, innerW))+"  "+
-		m.styles.muted.Render(fmt.Sprintf(m.msg.TracksCount, len(m.tracks))))
+	countLabel := fmt.Sprintf(m.msg.TracksCount, len(m.tracks))
+	if m.listTotal > len(m.tracks) {
+		countLabel = fmt.Sprintf("%d / %d", len(m.tracks), m.listTotal)
+	}
+	lines = append(lines, m.styles.title.Render(truncateWidth(headerTitle, innerW-16))+"  "+
+		m.styles.muted.Render(countLabel))
 
 	showAlbum := innerW >= 64
 	durW := 6
@@ -247,66 +300,99 @@ func (m Model) renderTrackTable(innerW, innerH int) string {
 			lines = append(lines, m.styles.subtitle.Render(row))
 		}
 	}
+	if m.loadingMore {
+		lines = append(lines, m.styles.muted.Render(m.msg.LoadingMore))
+	}
 	return strings.Join(lines, "\n")
 }
 
 func (m Model) renderNowPlayingPanel(w, h int) string {
 	innerW := maxInt(14, w-4)
+	innerH := maxInt(6, h-2)
 	var lines []string
 	lines = append(lines, m.styles.title.Render(truncateWidth(m.msg.NowPlaying, innerW)))
 	lines = append(lines, "")
 
 	if m.nowName == "" {
 		lines = append(lines, m.styles.muted.Render(truncateWidth(m.msg.EmptyPlaying, innerW)))
-		return m.styles.panel.Width(w - 2).Height(h - 2).Render(strings.Join(lines, "\n"))
+	} else {
+		if m.nowCoverArt != "" {
+			lines = append(lines, m.nowCoverArt)
+			lines = append(lines, "")
+		}
+		lines = append(lines, m.styles.title.Render(truncateWidth(m.nowName, innerW)))
+		lines = append(lines, m.styles.subtitle.Render(truncateWidth(m.nowArtist, innerW)))
+		if m.nowAlbum != "" {
+			lines = append(lines, m.styles.muted.Render(truncateWidth(m.nowAlbum, innerW)))
+		}
+		if m.nowAudio != "" {
+			lines = append(lines, m.styles.playingText.Render(truncateWidth(m.nowAudio, innerW)))
+		}
 	}
 
-	if m.nowCoverArt != "" {
-		lines = append(lines, m.nowCoverArt)
+	// 右栏下半部分填充“接下来播放”前 5 首预览，避免右栏大面积空旷。
+	if len(m.queue) > 0 && len(lines)+4 < innerH {
 		lines = append(lines, "")
+		lines = append(lines, m.styles.muted.Render(strings.Repeat("─", innerW)))
+		lines = append(lines, m.styles.title.Render(truncateWidth(m.msg.NextUp, innerW)))
+		remain := innerH - len(lines)
+		for i := 0; i < len(m.queue) && i < remain && i < 6; i++ {
+			q := m.queue[i]
+			itemText := fmt.Sprintf("%d. %s - %s", i+1, q.Name, q.Artist)
+			lines = append(lines, m.styles.subtitle.Render(truncateWidth(itemText, innerW)))
+		}
 	}
-	lines = append(lines, m.styles.title.Render(truncateWidth(m.nowName, innerW)))
-	lines = append(lines, m.styles.subtitle.Render(truncateWidth(m.nowArtist, innerW)))
-	if m.nowAlbum != "" {
-		lines = append(lines, m.styles.muted.Render(truncateWidth(m.nowAlbum, innerW)))
-	}
+
 	return m.styles.panel.Width(w - 2).Height(h - 2).Render(strings.Join(lines, "\n"))
 }
 
 func (m Model) renderFooter() string {
-	icon := "❚❚"
+	innerW := maxInt(20, m.width-4)
+	playIcon := "▶"
 	if m.playing {
-		icon = "▶"
-	}
-	nowText := m.msg.EmptyPlaying
-	if m.nowName != "" {
-		nowText = fmt.Sprintf("%s %s - %s", icon, m.nowName, m.nowArtist)
-	}
-	volText := fmt.Sprintf("Vol %d%%", m.volume)
-	if m.statusErr != "" {
-		volText = truncateWidth("Err: "+m.statusErr, 28)
+		playIcon = "❚❚"
 	}
 
-	barW := maxInt(16, m.width-32)
+	leftText := m.msg.EmptyPlaying
+	if m.nowName != "" {
+		leftText = fmt.Sprintf("▶ %s - %s", m.nowName, m.nowArtist)
+	}
+
+	shuf := "🔀"
+	if m.shuffle {
+		shuf = m.styles.playingText.Render("🔀")
+	}
+	rep := "🔁"
+	if m.repeat {
+		rep = m.styles.playingText.Render("🔁")
+	}
+	controls := fmt.Sprintf("%s  ⏮   %s   ⏭  %s", shuf, m.styles.playingText.Render(playIcon), rep)
+
+	rightText := fmt.Sprintf("Vol %d%%", m.volume)
+	if m.statusErr != "" {
+		rightText = truncateWidth("Err: "+m.statusErr, 26)
+	}
+
+	sideW := maxInt(10, (innerW-lipgloss.Width(controls)-4)/2)
+	leftCol := padRight(leftText, sideW)
+	rightCol := padRight(rightText, sideW)
+	line1 := m.styles.title.Render(leftCol) + "  " + controls + "  " + m.styles.subtitle.Render(rightCol)
+
+	barW := maxInt(16, innerW-16)
 	fill := 0
 	if m.durationMs > 0 {
 		fill = int(m.posMs * int64(barW) / m.durationMs)
 	}
 	fill = clamp(fill, 0, barW)
-	progress := fmt.Sprintf("%s %s●%s %s",
+	progress := fmt.Sprintf("%s  %s●%s  %s",
 		formatMs(m.posMs),
 		strings.Repeat("━", fill),
 		strings.Repeat("─", maxInt(0, barW-fill)),
 		formatMs(m.durationMs),
 	)
+	line2 := m.styles.playingText.Render(lipgloss.PlaceHorizontal(innerW, lipgloss.Center, progress))
 
-	topLeft := truncateWidth(nowText, maxInt(10, m.width-lipgloss.Width(volText)-4))
-	gap := maxInt(1, m.width-lipgloss.Width(topLeft)-lipgloss.Width(volText)-2)
-	line1 := m.styles.title.Render(topLeft) + strings.Repeat(" ", gap) + m.styles.subtitle.Render(volText)
-	line2 := m.styles.playingText.Render(progress)
-	line3 := m.styles.muted.Render(truncateWidth(m.msg.HintBar, m.width-2))
-
-	return m.styles.footer.Width(m.width).Render(line1 + "\n" + line2 + "\n" + line3)
+	return m.styles.footer.Width(m.width - 2).Render(line1 + "\n" + line2)
 }
 
 func scrollOffset(cursor, maxRows, total int) int {

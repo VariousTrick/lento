@@ -154,6 +154,75 @@ func (b *GoLibrespotBackend) SetVolume(ctx context.Context, volume int) error {
 	})
 }
 
+// SetShuffle 调用 POST /player/shuffle_context 切换随机播放。
+func (b *GoLibrespotBackend) SetShuffle(ctx context.Context, enabled bool) error {
+	return b.postJSON(ctx, "/player/shuffle_context", map[string]any{
+		"value": enabled,
+	})
+}
+
+// SetRepeat 调用 POST /player/repeat_context 切换列表循环。
+func (b *GoLibrespotBackend) SetRepeat(ctx context.Context, enabled bool) error {
+	return b.postJSON(ctx, "/player/repeat_context", map[string]any{
+		"value": enabled,
+	})
+}
+
+// GetQueue 调用 GET /player/queue 获取后续待播列表。
+func (b *GoLibrespotBackend) GetQueue(ctx context.Context) ([]QueueTrack, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.baseURL+"/player/queue", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := b.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNoContent {
+		return nil, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GET /player/queue 返回 HTTP %d", resp.StatusCode)
+	}
+
+	var q struct {
+		NextTracks []struct {
+			URI      string `json:"uri"`
+			Provider string `json:"provider"`
+			Track    *struct {
+				Name        string   `json:"name"`
+				ArtistNames []string `json:"artist_names"`
+				AlbumName   string   `json:"album_name"`
+				Duration    int64    `json:"duration"`
+			} `json:"track"`
+		} `json:"next_tracks"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&q); err != nil {
+		return nil, err
+	}
+
+	out := make([]QueueTrack, 0, len(q.NextTracks))
+	for _, entry := range q.NextTracks {
+		item := QueueTrack{
+			URI:      entry.URI,
+			Provider: entry.Provider,
+		}
+		if entry.Track != nil {
+			item.Name = entry.Track.Name
+			item.Artist = strings.Join(entry.Track.ArtistNames, ", ")
+			item.Album = entry.Track.AlbumName
+			item.DurationMs = entry.Track.Duration
+		}
+		if item.Name == "" {
+			item.Name = entry.URI
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
 // SubscribeEvents 连接 go-librespot 的 /events WebSocket 并转发标准化事件。
 func (b *GoLibrespotBackend) SubscribeEvents(ctx context.Context) (<-chan Event, error) {
 	wsURL := strings.Replace(b.baseURL, "http://", "ws://", 1) + "/events"
@@ -206,6 +275,9 @@ func parseGoLibrespotEvent(raw []byte) (Event, bool) {
 			AlbumCoverURL string   `json:"album_cover_url"`
 			Position      int64    `json:"position"`
 			Duration      int64    `json:"duration"`
+			Codec         string   `json:"codec"`
+			Bitrate       int      `json:"bitrate"`
+			SampleRate    int      `json:"sample_rate"`
 		}
 		if err := json.Unmarshal(envelope.Data, &d); err != nil {
 			return Event{}, false
@@ -218,6 +290,11 @@ func parseGoLibrespotEvent(raw []byte) (Event, bool) {
 		ev.AlbumCoverURL = d.AlbumCoverURL
 		ev.PositionMs = d.Position
 		ev.DurationMs = d.Duration
+		if d.Bitrate > 0 && d.Codec != "" {
+			ev.AudioInfo = fmt.Sprintf("%dk · %s · %.1fkHz", d.Bitrate, d.Codec, float64(d.SampleRate)/1000)
+		}
+		return ev, true
+	case EventQueue:
 		return ev, true
 	case EventPlaying, EventPaused, EventStopped:
 		var d struct {
@@ -392,13 +469,15 @@ func writeGoLibrespotConfig(cfgDir string, port int, opts GoLibrespotOptions) er
 		bitrate = 320
 	}
 
-	// 关闭 zeroconf 并锁定 127.0.0.1，避免局域网广播冲突。
+	// 关闭 zeroconf 并锁定 127.0.0.1，避免局域网广播冲突；启用 metadata 缓存以支持队列读取。
 	content := fmt.Sprintf(`device_name: %q
 device_type: computer
 audio_backend: %q
 bitrate: %d
 zeroconf_enabled: false
 volume_steps: 100
+metadata:
+  enabled: true
 server:
   enabled: true
   address: "127.0.0.1"

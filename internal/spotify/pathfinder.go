@@ -260,6 +260,61 @@ func (c *Client) GetPlaylistTracks(ctx context.Context, playlistURI string, offs
 	return tracks, content.TotalCount, nil
 }
 
+// GetAlbumTracks 拉取专辑曲目列表（用于专辑卡片与左栏专辑点开）。
+func (c *Client) GetAlbumTracks(ctx context.Context, albumURI string, offset, limit int) ([]Track, int, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	vars := map[string]any{
+		"uri":    albumURI,
+		"locale": "",
+		"offset": offset,
+		"limit":  limit,
+	}
+	raw, err := c.queryPathfinder(ctx, "getAlbum", vars)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	var resp struct {
+		Data struct {
+			AlbumUnion struct {
+				Name     string `json:"name"`
+				CoverArt struct {
+					Sources []rawImage `json:"sources"`
+				} `json:"coverArt"`
+				TracksV2 struct {
+					TotalCount int `json:"totalCount"`
+					Items      []struct {
+						Track json.RawMessage `json:"track"`
+					} `json:"items"`
+				} `json:"tracksV2"`
+			} `json:"albumUnion"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, 0, err
+	}
+
+	alb := resp.Data.AlbumUnion
+	cover := pickBestImage(alb.CoverArt.Sources)
+	tracks := make([]Track, 0, len(alb.TracksV2.Items))
+	for _, row := range alb.TracksV2.Items {
+		tr, ok := normalizeTrack(row.Track, "")
+		if !ok {
+			continue
+		}
+		if tr.Album == "" {
+			tr.Album = alb.Name
+		}
+		if tr.CoverURL == "" {
+			tr.CoverURL = cover
+		}
+		tracks = append(tracks, tr)
+	}
+	return tracks, alb.TracksV2.TotalCount, nil
+}
+
 // GetHomeSections 拉取主页个性化推荐栏目，并过滤播客与有声书卡片。
 func (c *Client) GetHomeSections(ctx context.Context) ([]HomeSection, error) {
 	vars := map[string]any{
@@ -287,10 +342,11 @@ func (c *Client) GetHomeSections(ctx context.Context) ([]HomeSection, error) {
 								Items []struct {
 									Content struct {
 										Data struct {
-											TypeName string `json:"__typename"`
-											URI      string `json:"uri"`
-											Name     string `json:"name"`
-											OwnerV2  struct {
+											TypeName    string `json:"__typename"`
+											URI         string `json:"uri"`
+											Name        string `json:"name"`
+											Description string `json:"description"`
+											OwnerV2     struct {
 												Data struct {
 													Name string `json:"name"`
 												} `json:"data"`
@@ -324,27 +380,34 @@ func (c *Client) GetHomeSections(ctx context.Context) ([]HomeSection, error) {
 			d := item.Content.Data
 			switch d.TypeName {
 			case "Playlist":
-				if strings.HasPrefix(d.URI, "spotify:playlist:") {
-					cards = append(cards, HomeCard{
-						URI:      d.URI,
-						Kind:     KindPlaylist,
-						Title:    d.Name,
-						Subtitle: d.OwnerV2.Data.Name,
-					})
+				if !strings.HasPrefix(d.URI, "spotify:playlist:") {
+					continue
 				}
+				sub := strings.TrimSpace(d.Description)
+				// 无描述时仅显示非 Spotify 官方的个人创建者名称，避免满屏重复 "Spotify"。
+				if sub == "" && d.OwnerV2.Data.Name != "" && d.OwnerV2.Data.Name != "Spotify" {
+					sub = d.OwnerV2.Data.Name
+				}
+				cards = append(cards, HomeCard{
+					URI:      d.URI,
+					Kind:     KindPlaylist,
+					Title:    d.Name,
+					Subtitle: sub,
+				})
 			case "Album":
-				if strings.HasPrefix(d.URI, "spotify:album:") {
-					sub := ""
-					if len(d.Artists.Items) > 0 {
-						sub = d.Artists.Items[0].Profile.Name
-					}
-					cards = append(cards, HomeCard{
-						URI:      d.URI,
-						Kind:     KindAlbum,
-						Title:    d.Name,
-						Subtitle: sub,
-					})
+				if !strings.HasPrefix(d.URI, "spotify:album:") {
+					continue
 				}
+				sub := ""
+				if len(d.Artists.Items) > 0 {
+					sub = d.Artists.Items[0].Profile.Name
+				}
+				cards = append(cards, HomeCard{
+					URI:      d.URI,
+					Kind:     KindAlbum,
+					Title:    d.Name,
+					Subtitle: sub,
+				})
 			}
 		}
 		if len(cards) == 0 {

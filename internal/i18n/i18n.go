@@ -11,10 +11,10 @@ import (
 var localeFS embed.FS
 
 // Messages 定义全局界面与提示文案的强类型集合。
-// 新增翻译字段时需同步补充 locales/en.json 与 locales/zh-CN.json。
 type Messages struct {
 	NavHome           string `json:"nav_home"`
 	NavQueue          string `json:"nav_queue"`
+	NavSettings       string `json:"nav_settings"`
 	SearchPlaceholder string `json:"search_placeholder"`
 	LibraryTitle      string `json:"library_title"`
 	FilterAll         string `json:"filter_all"`
@@ -23,6 +23,7 @@ type Messages struct {
 	FilterArtist      string `json:"filter_artist"`
 	LikedSongs        string `json:"liked_songs"`
 	NowPlaying        string `json:"now_playing"`
+	NextUp            string `json:"next_up"`
 	EmptyPlaying      string `json:"empty_playing"`
 	TracksCount       string `json:"tracks_count"`
 	ColIndex          string `json:"col_index"`
@@ -30,17 +31,21 @@ type Messages struct {
 	ColArtist         string `json:"col_artist"`
 	ColAlbum          string `json:"col_album"`
 	ColDuration       string `json:"col_duration"`
-	HomeQuick         string `json:"home_quick"`
-	HomeMadeForYou    string `json:"home_made_for_you"`
-	HomeRecent        string `json:"home_recent"`
-	HintBar           string `json:"hint_bar"`
 	Loading           string `json:"loading"`
+	LoadingMore       string `json:"loading_more"`
 	SearchEmpty       string `json:"search_empty"`
 	QueueEmpty        string `json:"queue_empty"`
+	SettingsTitle     string `json:"settings_title"`
+	SettingsSaved     string `json:"settings_saved"`
+	SettingLanguage   string `json:"setting_language"`
+	SettingBitrate    string `json:"setting_bitrate"`
+	SettingBackend    string `json:"setting_backend"`
+	SettingCover      string `json:"setting_cover"`
+	SettingKeys       string `json:"setting_keys"`
+	HintBar           string `json:"hint_bar"`
 }
 
 // Load 根据配置语言（auto/zh-CN/en）加载内嵌翻译包。
-// 始终先加载英文作为兜底默认值，再叠加目标语言 JSON，确保字段永不为空。
 func Load(lang string) (Messages, string) {
 	var msg Messages
 	if raw, err := localeFS.ReadFile("locales/en.json"); err == nil {
@@ -65,7 +70,6 @@ func resolveLanguage(lang string) string {
 		return "en"
 	}
 
-	// auto 模式依次检查 LC_ALL 与 LANG 环境变量。
 	for _, key := range []string{"LC_ALL", "LANG"} {
 		val := strings.ToLower(os.Getenv(key))
 		if strings.HasPrefix(val, "zh") {

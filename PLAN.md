@@ -13,12 +13,13 @@
 - [x] 实现 `PlaybackBackend` 接口并完成最小无 UI CLI 编译（`go vet ./...` 与 `go build` 通过）
 - [x] 实机运行验证 `go-librespot` 复用 Step 0 凭据起播并出声（`audio_backend: pulseaudio` 验证通过）
 
-## Step 2：TUI 布局设计与主框架搭建（当前阶段）
+## Step 2：TUI 布局设计与主框架搭建（已完成基础开发，待实机交互验收）
 - [x] 编写 [UI.md](UI.md) 界面与交互设计规范，并同步 [DESIGN.md](DESIGN.md)
 - [x] 实现 `internal/i18n`（`locales/en.json`、`locales/zh-CN.json` + `//go:embed` + 英文回退），支持 `auto | zh-CN | en` 并联动 Spotify `Accept-Language`
-- [x] 补齐 `pathfinder` 曲库（`libraryV3`）、点赞歌曲（`fetchLibraryTracks`）、歌单曲目（`fetchPlaylist`）与主页推荐（`home`）接口，过滤播客条目
-- [x] 搭建 Bubble Tea 三栏响应式主框架（`internal/ui/`），支持 100ms 进度插值、中英文显示列宽安全截断与 24-bit 半块字符封面渲染（`CGO_ENABLED=0` 静态编译通过）
-- [ ] 实机运行 `/tmp/lento` 验证主页卡片、歌单点播、封面渲染与键盘交互体验
+- [x] 补齐 `pathfinder` 曲库（`libraryV3`）、点赞歌曲（`fetchLibraryTracks`）、歌单/专辑曲目、主页真实描述与无限分页加载
+- [x] 实现 Kitty / Sixel / HalfBlock 三模式专辑封面渲染（`cover.go` / `cover_kitty.go` / `cover_sixel.go`）
+- [x] 重构透明顶/底栏（去遮罩）、无框滚动主页、队列视图、右栏 `Next Up` 预览、鼠标交互、`Ctrl+F`+`/` 双搜键与 `[3] 设置` 页（`config.toml` 持久化）
+- [ ] 实机运行 `/tmp/lento` 验收高清封面、分页加载、鼠标操作与设置页手感
 
 ## Step 3：视觉增强与收尾打包
 - [ ] 接入 24-bit TrueColor 半块字符专辑封面渲染

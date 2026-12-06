@@ -62,7 +62,7 @@ func run() error {
 	backend, err := player.StartGoLibrespot(ctx, player.GoLibrespotOptions{
 		RuntimeDir:   cfg.CacheDir,
 		DeviceName:   cfg.DeviceName,
-		AudioBackend: "pulseaudio",
+		AudioBackend: cfg.AudioBackend,
 		Bitrate:      cfg.Bitrate,
 		Username:     profile.Username,
 		AccessToken:  token,
@@ -88,8 +88,8 @@ func run() error {
 		return fmt.Errorf("订阅播放事件失败: %w", err)
 	}
 
-	m := ui.NewModel(ctx, client, backend, events, msg)
-	p := tea.NewProgram(m, tea.WithAltScreen())
+	m := ui.NewModel(ctx, cfg, client, backend, events, msg)
+	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	_, err = p.Run()
 	return err
 }

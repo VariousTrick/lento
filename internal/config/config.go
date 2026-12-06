@@ -1,13 +1,15 @@
 package config
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+
+	"github.com/BurntSushi/toml"
 )
 
 const (
 	// OfficialClientID 为 Spotify 桌面与开源客户端（如 librespot）共用的公开 Client ID。
-	// 使用此 ID 走 PKCE 登录可直接获得访问内部查询与流媒体播放的权限。
 	OfficialClientID = "65b708073fc0480ea92a077233ca87bd"
 
 	// DefaultLoginPort 为本地 OAuth 回调监听端口，实测 5588 可通过 Spotify 校验。
@@ -17,16 +19,30 @@ const (
 	DefaultDeviceName = "lento"
 )
 
-// Config 保存 lento 运行所需的目录与播放参数。
-type Config struct {
-	ConfigDir  string
-	CacheDir   string
-	DeviceName string
-	Bitrate    int
-	Language   string
+// Keybindings 保存可自定义的终端快捷键映射。
+type Keybindings struct {
+	Search      string `toml:"search"`
+	PlayPause   string `toml:"play_pause"`
+	Next        string `toml:"next"`
+	Prev        string `toml:"prev"`
+	ToggleLeft  string `toml:"toggle_left"`
+	ToggleRight string `toml:"toggle_right"`
+	Quit        string `toml:"quit"`
 }
 
-// Default 返回基于 XDG 标准目录的默认配置，并确保配置与缓存目录存在。
+// Config 保存 lento 运行所需的目录、播放参数、封面模式与快捷键。
+type Config struct {
+	ConfigDir    string      `toml:"-"`
+	CacheDir     string      `toml:"-"`
+	DeviceName   string      `toml:"device_name"`
+	Bitrate      int         `toml:"bitrate"`
+	AudioBackend string      `toml:"audio_backend"`
+	CoverMode    string      `toml:"cover_mode"`
+	Language     string      `toml:"language"`
+	Keys         Keybindings `toml:"keybindings"`
+}
+
+// Default 返回基于 XDG 标准目录的默认配置，若 config.toml 存在则合并覆盖。
 func Default() (*Config, error) {
 	userCfg, err := os.UserConfigDir()
 	if err != nil {
@@ -46,11 +62,90 @@ func Default() (*Config, error) {
 		return nil, err
 	}
 
-	return &Config{
-		ConfigDir:  cfgDir,
-		CacheDir:   cacheDir,
-		DeviceName: DefaultDeviceName,
-		Bitrate:    320,
-		Language:   "zh-CN",
-	}, nil
+	cfg := &Config{
+		ConfigDir:    cfgDir,
+		CacheDir:     cacheDir,
+		DeviceName:   DefaultDeviceName,
+		Bitrate:      320,
+		AudioBackend: "pulseaudio",
+		CoverMode:    "auto",
+		Language:     "auto",
+		Keys: Keybindings{
+			Search:      "ctrl+f",
+			PlayPause:   " ",
+			Next:        "n",
+			Prev:        "p",
+			ToggleLeft:  "[",
+			ToggleRight: "]",
+			Quit:        "q",
+		},
+	}
+
+	cfgPath := filepath.Join(cfgDir, "config.toml")
+	raw, err := os.ReadFile(cfgPath)
+	if os.IsNotExist(err) {
+		return cfg, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err := toml.Decode(string(raw), cfg); err != nil {
+		return nil, err
+	}
+	cfg.normalize()
+	return cfg, nil
+}
+
+// Save 将当前配置原子写入 ~/.config/lento/config.toml。
+func (c *Config) Save() error {
+	c.normalize()
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(c); err != nil {
+		return err
+	}
+	cfgPath := filepath.Join(c.ConfigDir, "config.toml")
+	tmpPath := cfgPath + ".tmp"
+	if err := os.WriteFile(tmpPath, buf.Bytes(), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, cfgPath)
+}
+
+func (c *Config) normalize() {
+	if c.DeviceName == "" {
+		c.DeviceName = DefaultDeviceName
+	}
+	if c.Bitrate != 96 && c.Bitrate != 160 && c.Bitrate != 320 {
+		c.Bitrate = 320
+	}
+	if c.AudioBackend != "pulseaudio" && c.AudioBackend != "alsa" {
+		c.AudioBackend = "pulseaudio"
+	}
+	if c.CoverMode != "auto" && c.CoverMode != "kitty" && c.CoverMode != "sixel" && c.CoverMode != "halfblock" {
+		c.CoverMode = "auto"
+	}
+	if c.Language == "" {
+		c.Language = "auto"
+	}
+	if c.Keys.Search == "" {
+		c.Keys.Search = "ctrl+f"
+	}
+	if c.Keys.PlayPause == "" {
+		c.Keys.PlayPause = " "
+	}
+	if c.Keys.Next == "" {
+		c.Keys.Next = "n"
+	}
+	if c.Keys.Prev == "" {
+		c.Keys.Prev = "p"
+	}
+	if c.Keys.ToggleLeft == "" {
+		c.Keys.ToggleLeft = "["
+	}
+	if c.Keys.ToggleRight == "" {
+		c.Keys.ToggleRight = "]"
+	}
+	if c.Keys.Quit == "" {
+		c.Keys.Quit = "q"
+	}
 }

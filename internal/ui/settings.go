@@ -1,0 +1,96 @@
+package ui
+
+import (
+	"fmt"
+	"strings"
+
+	"lento/internal/i18n"
+)
+
+const settingsItemCount = 4
+
+func (m *Model) cycleSetting(delta int) {
+	switch m.settingCursor {
+	case 0:
+		langs := []string{"auto", "zh-CN", "en"}
+		m.cfg.Language = nextOption(langs, m.cfg.Language, delta)
+		newMsg, _ := i18n.Load(m.cfg.Language)
+		m.msg = newMsg
+	case 1:
+		rates := []int{96, 160, 320}
+		idx := 0
+		for i, r := range rates {
+			if r == m.cfg.Bitrate {
+				idx = i
+				break
+			}
+		}
+		idx = (idx + delta + len(rates)) % len(rates)
+		m.cfg.Bitrate = rates[idx]
+	case 2:
+		backends := []string{"pulseaudio", "alsa"}
+		m.cfg.AudioBackend = nextOption(backends, m.cfg.AudioBackend, delta)
+	case 3:
+		modes := []string{"auto", "kitty", "sixel", "halfblock"}
+		m.cfg.CoverMode = nextOption(modes, m.cfg.CoverMode, delta)
+		m.coverProto = resolveCoverProtocol(m.cfg.CoverMode)
+		m.refreshCoverRender()
+	}
+
+	if err := m.cfg.Save(); err != nil {
+		m.statusErr = err.Error()
+		return
+	}
+	m.settingNotice = m.msg.SettingsSaved
+}
+
+func nextOption(opts []string, current string, delta int) string {
+	idx := 0
+	for i, o := range opts {
+		if o == current {
+			idx = i
+			break
+		}
+	}
+	idx = (idx + delta + len(opts)) % len(opts)
+	return opts[idx]
+}
+
+func (m Model) renderSettingsContent(innerW int) string {
+	var lines []string
+	lines = append(lines, m.styles.title.Render(truncateWidth(m.msg.SettingsTitle, innerW)))
+	lines = append(lines, m.styles.muted.Render(strings.Repeat("─", innerW)))
+
+	rows := []struct {
+		label string
+		value string
+	}{
+		{m.msg.SettingLanguage, m.cfg.Language},
+		{m.msg.SettingBitrate, fmt.Sprintf("%d kbps", m.cfg.Bitrate)},
+		{m.msg.SettingBackend, m.cfg.AudioBackend},
+		{m.msg.SettingCover, fmt.Sprintf("%s (%s)", m.cfg.CoverMode, m.coverProto)},
+	}
+
+	for i, r := range rows {
+		text := padRight(r.label, 22) + "◀ " + padRight(r.value, 24) + " ▶"
+		if i == m.settingCursor && m.focus == focusMain {
+			lines = append(lines, m.styles.selectedRow.Render(padRight(text, innerW)))
+		} else {
+			lines = append(lines, m.styles.subtitle.Render(truncateWidth(text, innerW)))
+		}
+	}
+
+	if m.settingNotice != "" {
+		lines = append(lines, "")
+		lines = append(lines, m.styles.playingText.Render(truncateWidth(m.settingNotice, innerW)))
+	}
+
+	lines = append(lines, "")
+	lines = append(lines, m.styles.title.Render(truncateWidth(m.msg.SettingKeys, innerW)))
+	lines = append(lines, m.styles.muted.Render(fmt.Sprintf(
+		"  Search: %s / /   PlayPause: Space   Next: %s   Prev: %s   Panels: %s/%s   Quit: %s",
+		m.cfg.Keys.Search, m.cfg.Keys.Next, m.cfg.Keys.Prev,
+		m.cfg.Keys.ToggleLeft, m.cfg.Keys.ToggleRight, m.cfg.Keys.Quit,
+	)))
+	return strings.Join(lines, "\n")
+}

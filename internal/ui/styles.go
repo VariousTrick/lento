@@ -9,7 +9,6 @@ var (
 	colorMuted    = lipgloss.Color("#6C7086")
 	colorBorder   = lipgloss.Color("#313244")
 	colorFocusBdr = lipgloss.Color("#1DB954")
-	colorPanelBg  = lipgloss.Color("#181825")
 	colorRowHl    = lipgloss.Color("#262738")
 )
 
@@ -30,10 +29,12 @@ type themeStyles struct {
 }
 
 func newThemeStyles() themeStyles {
+	// 顶栏、底栏与面板均保持透明背景，完全融入用户的终端背景色/毛玻璃效果。
 	return themeStyles{
 		header: lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(colorBorder).
 			Foreground(colorText).
-			Background(colorPanelBg).
 			Padding(0, 1),
 		tabActive: lipgloss.NewStyle().
 			Foreground(lipgloss.Color("#11111B")).
@@ -65,17 +66,18 @@ func newThemeStyles() themeStyles {
 			Background(colorRowHl).
 			Foreground(colorText).
 			Bold(true),
+		// 主页卡片去掉全边框，改用无框紧凑排版，仅选中项保留左侧绿色高亮提示。
 		card: lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(colorBorder).
 			Padding(0, 1),
 		cardFocus: lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
+			Border(lipgloss.Border{Left: "▎"}, false, false, false, true).
 			BorderForeground(colorGreen).
+			Background(colorRowHl).
 			Padding(0, 1),
 		footer: lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(colorBorder).
 			Foreground(colorText).
-			Background(colorPanelBg).
 			Padding(0, 1),
 	}
 }

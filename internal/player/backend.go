@@ -14,8 +14,19 @@ const (
 	EventVolume        EventType = "volume"
 	EventShuffle       EventType = "shuffle_context"
 	EventRepeatContext EventType = "repeat_context"
+	EventQueue         EventType = "queue"
 	EventError         EventType = "playback_error"
 )
+
+// QueueTrack 表示待播队列中的单首曲目信息。
+type QueueTrack struct {
+	URI        string
+	Name       string
+	Artist     string
+	Album      string
+	DurationMs int64
+	Provider   string
+}
 
 // Event 表示播放后端推送的状态变更事件。
 type Event struct {
@@ -26,6 +37,7 @@ type Event struct {
 	Artist        string
 	Album         string
 	AlbumCoverURL string
+	AudioInfo     string
 	PositionMs    int64
 	DurationMs    int64
 	Volume        int
@@ -54,6 +66,15 @@ type Backend interface {
 
 	// SetVolume 设置音量（0-100）。
 	SetVolume(ctx context.Context, volume int) error
+
+	// SetShuffle 切换上下文随机播放开关。
+	SetShuffle(ctx context.Context, enabled bool) error
+
+	// SetRepeat 切换上下文循环播放开关。
+	SetRepeat(ctx context.Context, enabled bool) error
+
+	// GetQueue 获取当前待播队列。
+	GetQueue(ctx context.Context) ([]QueueTrack, error)
 
 	// SubscribeEvents 订阅播放状态与元数据实时事件流，ctx 取消时关闭通道。
 	SubscribeEvents(ctx context.Context) (<-chan Event, error)
