@@ -13,10 +13,12 @@
 - [x] 实现 `PlaybackBackend` 接口并完成最小无 UI CLI 编译（`go vet ./...` 与 `go build` 通过）
 - [x] 实机运行验证 `go-librespot` 复用 Step 0 凭据起播并出声（`audio_backend: pulseaudio` 验证通过）
 
-## Step 2：TUI 布局设计与主框架搭建
-- [ ] 实现 `internal/i18n`（`locales/en.json`、`locales/zh-CN.json` + `//go:embed` + 英文回退），支持 `auto | zh-CN | en` 并联动 Spotify `Accept-Language`
-- [ ] 细化并确认最终 TUI 交互与页面布局方案（参考现代紧凑卡片/沉浸歌词切换思路）
-- [ ] 基于 Bubble Tea + Lip Gloss 实现基础视图切换、按键分发、本地 100ms 进度插值与中英文宽字符安全截断
+## Step 2：TUI 布局设计与主框架搭建（当前阶段）
+- [x] 编写 [UI.md](UI.md) 界面与交互设计规范，并同步 [DESIGN.md](DESIGN.md)
+- [x] 实现 `internal/i18n`（`locales/en.json`、`locales/zh-CN.json` + `//go:embed` + 英文回退），支持 `auto | zh-CN | en` 并联动 Spotify `Accept-Language`
+- [x] 补齐 `pathfinder` 曲库（`libraryV3`）、点赞歌曲（`fetchLibraryTracks`）、歌单曲目（`fetchPlaylist`）与主页推荐（`home`）接口，过滤播客条目
+- [x] 搭建 Bubble Tea 三栏响应式主框架（`internal/ui/`），支持 100ms 进度插值、中英文显示列宽安全截断与 24-bit 半块字符封面渲染（`CGO_ENABLED=0` 静态编译通过）
+- [ ] 实机运行 `/tmp/lento` 验证主页卡片、歌单点播、封面渲染与键盘交互体验
 
 ## Step 3：视觉增强与收尾打包
 - [ ] 接入 24-bit TrueColor 半块字符专辑封面渲染

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 )
 
@@ -18,28 +17,6 @@ const (
 	// 必须使用标准浏览器 User-Agent，否则 Spotify 网关会返回 403 Client/request not allowed。
 	browserUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
-
-// Track 表示标准化后的纯音乐曲目模型（已过滤播客等非 track 条目）。
-type Track struct {
-	URI        string
-	ID         string
-	Name       string
-	Artist     string
-	Album      string
-	DurationMs int64
-}
-
-// LyricLine 表示单行带毫秒时间戳的同步歌词。
-type LyricLine struct {
-	StartMs int64
-	Words   string
-}
-
-// Profile 表示当前登录用户的核心档案信息。
-type Profile struct {
-	Username string
-	Name     string
-}
 
 // Client 实现 DataProvider 的轻量 HTTP 客户端（不依赖第三方 Spotify SDK）。
 type Client struct {
@@ -60,110 +37,6 @@ func NewClient(queries map[string]string, language string, getToken func(ctx con
 		language:   language,
 		getToken:   getToken,
 	}
-}
-
-// GetProfile 获取当前账号的 username 与显示名称。
-func (c *Client) GetProfile(ctx context.Context) (*Profile, error) {
-	raw, err := c.queryPathfinder(ctx, "profileAttributes", map[string]any{})
-	if err != nil {
-		return nil, err
-	}
-
-	var resp struct {
-		Data struct {
-			Me struct {
-				Profile struct {
-					Username string `json:"username"`
-					Name     string `json:"name"`
-				} `json:"profile"`
-			} `json:"me"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(raw, &resp); err != nil {
-		return nil, err
-	}
-	if resp.Data.Me.Profile.Username == "" {
-		return nil, fmt.Errorf("未返回有效的 Spotify username")
-	}
-	return &Profile{
-		Username: resp.Data.Me.Profile.Username,
-		Name:     resp.Data.Me.Profile.Name,
-	}, nil
-}
-
-// SearchTracks 搜索纯音乐曲目（自动过滤播客等非 track 结果）。
-func (c *Client) SearchTracks(ctx context.Context, keyword string, limit int) ([]Track, error) {
-	if limit <= 0 || limit > 30 {
-		limit = 10
-	}
-	vars := map[string]any{
-		"searchTerm":         keyword,
-		"offset":             0,
-		"limit":              limit,
-		"numberOfTopResults": limit,
-		"includeAudiobooks":  false,
-		"includePreReleases": false,
-	}
-	raw, err := c.queryPathfinder(ctx, "searchTracks", vars)
-	if err != nil {
-		return nil, err
-	}
-
-	var resp struct {
-		Data struct {
-			SearchV2 struct {
-				TracksV2 struct {
-					Items []struct {
-						Item struct {
-							Data struct {
-								URI      string `json:"uri"`
-								Name     string `json:"name"`
-								Duration struct {
-									TotalMilliseconds int64 `json:"totalMilliseconds"`
-								} `json:"duration"`
-								AlbumOfTrack struct {
-									Name string `json:"name"`
-								} `json:"albumOfTrack"`
-								Artists struct {
-									Items []struct {
-										Profile struct {
-											Name string `json:"name"`
-										} `json:"profile"`
-									} `json:"items"`
-								} `json:"artists"`
-							} `json:"data"`
-						} `json:"item"`
-					} `json:"items"`
-				} `json:"tracksV2"`
-			} `json:"searchV2"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(raw, &resp); err != nil {
-		return nil, err
-	}
-
-	items := resp.Data.SearchV2.TracksV2.Items
-	tracks := make([]Track, 0, len(items))
-	for _, entry := range items {
-		d := entry.Item.Data
-		// 仅保留 spotify:track: 开头的音乐曲目，过滤播客单集或无效条目。
-		if !strings.HasPrefix(d.URI, "spotify:track:") {
-			continue
-		}
-		artist := ""
-		if len(d.Artists.Items) > 0 {
-			artist = d.Artists.Items[0].Profile.Name
-		}
-		tracks = append(tracks, Track{
-			URI:        d.URI,
-			ID:         strings.TrimPrefix(d.URI, "spotify:track:"),
-			Name:       d.Name,
-			Artist:     artist,
-			Album:      d.AlbumOfTrack.Name,
-			DurationMs: d.Duration.TotalMilliseconds,
-		})
-	}
-	return tracks, nil
 }
 
 // GetLyrics 从 spclient 拉取指定曲目的原生逐行同步歌词。

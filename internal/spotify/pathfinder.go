@@ -1,0 +1,360 @@
+package spotify
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// GetProfile 获取当前账号的 username 与显示名称。
+func (c *Client) GetProfile(ctx context.Context) (*Profile, error) {
+	raw, err := c.queryPathfinder(ctx, "profileAttributes", map[string]any{})
+	if err != nil {
+		return nil, err
+	}
+
+	var resp struct {
+		Data struct {
+			Me struct {
+				Profile struct {
+					Username string `json:"username"`
+					Name     string `json:"name"`
+				} `json:"profile"`
+			} `json:"me"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, err
+	}
+	if resp.Data.Me.Profile.Username == "" {
+		return nil, fmt.Errorf("未返回有效的 Spotify username")
+	}
+	return &Profile{
+		Username: resp.Data.Me.Profile.Username,
+		Name:     resp.Data.Me.Profile.Name,
+	}, nil
+}
+
+// SearchTracks 搜索纯音乐曲目（自动过滤播客等非 track 结果）。
+func (c *Client) SearchTracks(ctx context.Context, keyword string, limit int) ([]Track, error) {
+	if limit <= 0 || limit > 30 {
+		limit = 20
+	}
+	vars := map[string]any{
+		"searchTerm":         keyword,
+		"offset":             0,
+		"limit":              limit,
+		"numberOfTopResults": limit,
+		"includeAudiobooks":  false,
+		"includePreReleases": false,
+	}
+	raw, err := c.queryPathfinder(ctx, "searchTracks", vars)
+	if err != nil {
+		return nil, err
+	}
+
+	var resp struct {
+		Data struct {
+			SearchV2 struct {
+				TracksV2 struct {
+					Items []struct {
+						Item struct {
+							Data json.RawMessage `json:"data"`
+						} `json:"item"`
+					} `json:"items"`
+				} `json:"tracksV2"`
+			} `json:"searchV2"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, err
+	}
+
+	items := resp.Data.SearchV2.TracksV2.Items
+	tracks := make([]Track, 0, len(items))
+	for _, entry := range items {
+		if t, ok := normalizeTrack(entry.Item.Data, ""); ok {
+			tracks = append(tracks, t)
+		}
+	}
+	return tracks, nil
+}
+
+// GetLibraryItems 拉取左栏音乐库条目（支持 Playlists / Albums）。
+func (c *Client) GetLibraryItems(ctx context.Context, filter string, limit int) ([]LibraryItem, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	vars := map[string]any{
+		"filters":                    []string{filter},
+		"order":                      nil,
+		"textFilter":                 "",
+		"features":                   []string{},
+		"limit":                      limit,
+		"offset":                     0,
+		"flatten":                    true,
+		"expandedFolders":            []string{},
+		"folderUri":                  nil,
+		"includeFoldersWhenFlattening": true,
+	}
+	raw, err := c.queryPathfinder(ctx, "libraryV3", vars)
+	if err != nil {
+		return nil, err
+	}
+
+	var resp struct {
+		Data struct {
+			Me struct {
+				LibraryV3 struct {
+					Items []struct {
+						Item struct {
+							Data struct {
+								TypeName string `json:"__typename"`
+								URI      string `json:"uri"`
+								Name     string `json:"name"`
+								OwnerV2  struct {
+									Data struct {
+										Name string `json:"name"`
+									} `json:"data"`
+								} `json:"ownerV2"`
+								Artists struct {
+									Items []struct {
+										Profile struct {
+											Name string `json:"name"`
+										} `json:"profile"`
+									} `json:"items"`
+								} `json:"artists"`
+							} `json:"data"`
+						} `json:"item"`
+					} `json:"items"`
+				} `json:"libraryV3"`
+			} `json:"me"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, err
+	}
+
+	rows := resp.Data.Me.LibraryV3.Items
+	out := make([]LibraryItem, 0, len(rows))
+	for _, row := range rows {
+		d := row.Item.Data
+		switch d.TypeName {
+		case "Playlist":
+			if strings.HasPrefix(d.URI, "spotify:playlist:") {
+				out = append(out, LibraryItem{
+					URI:      d.URI,
+					ID:       strings.TrimPrefix(d.URI, "spotify:playlist:"),
+					Kind:     KindPlaylist,
+					Name:     d.Name,
+					Subtitle: d.OwnerV2.Data.Name,
+				})
+			}
+		case "Album":
+			if strings.HasPrefix(d.URI, "spotify:album:") {
+				sub := ""
+				if len(d.Artists.Items) > 0 {
+					sub = d.Artists.Items[0].Profile.Name
+				}
+				out = append(out, LibraryItem{
+					URI:      d.URI,
+					ID:       strings.TrimPrefix(d.URI, "spotify:album:"),
+					Kind:     KindAlbum,
+					Name:     d.Name,
+					Subtitle: sub,
+				})
+			}
+		}
+	}
+	return out, nil
+}
+
+// GetLikedTracks 拉取“已点赞的歌曲”列表。
+func (c *Client) GetLikedTracks(ctx context.Context, offset, limit int) ([]Track, int, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	vars := map[string]any{
+		"offset": offset,
+		"limit":  limit,
+	}
+	raw, err := c.queryPathfinder(ctx, "fetchLibraryTracks", vars)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	var resp struct {
+		Data struct {
+			Me struct {
+				Library struct {
+					Tracks struct {
+						TotalCount int `json:"totalCount"`
+						Items      []struct {
+							Track struct {
+								URI  string          `json:"_uri"`
+								Data json.RawMessage `json:"data"`
+							} `json:"track"`
+						} `json:"items"`
+					} `json:"tracks"`
+				} `json:"library"`
+			} `json:"me"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, 0, err
+	}
+
+	t := resp.Data.Me.Library.Tracks
+	tracks := make([]Track, 0, len(t.Items))
+	for _, row := range t.Items {
+		if tr, ok := normalizeTrack(row.Track.Data, row.Track.URI); ok {
+			tracks = append(tracks, tr)
+		}
+	}
+	return tracks, t.TotalCount, nil
+}
+
+// GetPlaylistTracks 拉取歌单曲目（自动过滤播客等非音乐行）。
+func (c *Client) GetPlaylistTracks(ctx context.Context, playlistURI string, offset, limit int) ([]Track, int, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	vars := map[string]any{
+		"uri":                       playlistURI,
+		"offset":                    offset,
+		"limit":                     limit,
+		"enableWatchFeedEntrypoint": false,
+	}
+	raw, err := c.queryPathfinder(ctx, "fetchPlaylist", vars)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	var resp struct {
+		Data struct {
+			PlaylistV2 struct {
+				Content struct {
+					TotalCount int `json:"totalCount"`
+					Items      []struct {
+						ItemV2 struct {
+							Data json.RawMessage `json:"data"`
+						} `json:"itemV2"`
+					} `json:"items"`
+				} `json:"content"`
+			} `json:"playlistV2"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, 0, err
+	}
+
+	content := resp.Data.PlaylistV2.Content
+	tracks := make([]Track, 0, len(content.Items))
+	for _, row := range content.Items {
+		if tr, ok := normalizeTrack(row.ItemV2.Data, ""); ok {
+			tracks = append(tracks, tr)
+		}
+	}
+	return tracks, content.TotalCount, nil
+}
+
+// GetHomeSections 拉取主页个性化推荐栏目，并过滤播客与有声书卡片。
+func (c *Client) GetHomeSections(ctx context.Context) ([]HomeSection, error) {
+	vars := map[string]any{
+		"timeZone": time.Now().Location().String(),
+		"sp_t":     "",
+	}
+	raw, err := c.queryPathfinder(ctx, "home", vars)
+	if err != nil {
+		return nil, err
+	}
+
+	var resp struct {
+		Data struct {
+			Home struct {
+				SectionContainer struct {
+					Sections struct {
+						Items []struct {
+							URI  string `json:"uri"`
+							Data struct {
+								Title struct {
+									TransformedLabel string `json:"transformedLabel"`
+								} `json:"title"`
+							} `json:"data"`
+							SectionItems struct {
+								Items []struct {
+									Content struct {
+										Data struct {
+											TypeName string `json:"__typename"`
+											URI      string `json:"uri"`
+											Name     string `json:"name"`
+											OwnerV2  struct {
+												Data struct {
+													Name string `json:"name"`
+												} `json:"data"`
+											} `json:"ownerV2"`
+											Artists struct {
+												Items []struct {
+													Profile struct {
+														Name string `json:"name"`
+													} `json:"profile"`
+												} `json:"items"`
+											} `json:"artists"`
+										} `json:"data"`
+									} `json:"content"`
+								} `json:"items"`
+							} `json:"sectionItems"`
+						} `json:"items"`
+					} `json:"sections"`
+				} `json:"sectionContainer"`
+			} `json:"home"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, err
+	}
+
+	rawSections := resp.Data.Home.SectionContainer.Sections.Items
+	sections := make([]HomeSection, 0, len(rawSections))
+	for _, sec := range rawSections {
+		cards := make([]HomeCard, 0, len(sec.SectionItems.Items))
+		for _, item := range sec.SectionItems.Items {
+			d := item.Content.Data
+			switch d.TypeName {
+			case "Playlist":
+				if strings.HasPrefix(d.URI, "spotify:playlist:") {
+					cards = append(cards, HomeCard{
+						URI:      d.URI,
+						Kind:     KindPlaylist,
+						Title:    d.Name,
+						Subtitle: d.OwnerV2.Data.Name,
+					})
+				}
+			case "Album":
+				if strings.HasPrefix(d.URI, "spotify:album:") {
+					sub := ""
+					if len(d.Artists.Items) > 0 {
+						sub = d.Artists.Items[0].Profile.Name
+					}
+					cards = append(cards, HomeCard{
+						URI:      d.URI,
+						Kind:     KindAlbum,
+						Title:    d.Name,
+						Subtitle: sub,
+					})
+				}
+			}
+		}
+		if len(cards) == 0 {
+			continue
+		}
+		sections = append(sections, HomeSection{
+			URI:   sec.URI,
+			Title: sec.Data.Title.TransformedLabel,
+			Cards: cards,
+		})
+	}
+	return sections, nil
+}

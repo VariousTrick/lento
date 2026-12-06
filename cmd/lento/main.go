@@ -11,10 +11,14 @@ import (
 	"strings"
 	"syscall"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"lento/internal/auth"
 	"lento/internal/config"
+	"lento/internal/i18n"
 	"lento/internal/player"
 	"lento/internal/spotify"
+	"lento/internal/ui"
 )
 
 func main() {
@@ -37,49 +41,24 @@ func run() error {
 		return err
 	}
 
+	msg, resolvedLang := i18n.Load(cfg.Language)
 	tokenMgr := newTokenManager(cfg.CacheDir)
 	token, err := tokenMgr.GetAccessToken(ctx)
 	if err != nil {
 		return err
 	}
 
-	client := spotify.NewClient(queries, cfg.Language, tokenMgr.GetAccessToken)
+	client := spotify.NewClient(queries, resolvedLang, tokenMgr.GetAccessToken)
 	profile, err := client.GetProfile(ctx)
 	if err != nil {
 		return fmt.Errorf("获取账号信息失败: %w", err)
 	}
-	fmt.Printf("已登录账号: %s (%s)\n", profile.Name, profile.Username)
 
-	keyword := "夜曲"
-	if len(os.Args) > 1 && strings.TrimSpace(os.Args[1]) != "" {
-		keyword = strings.Join(os.Args[1:], " ")
-	}
-	tracks, err := client.SearchTracks(ctx, keyword, 5)
-	if err != nil {
-		return fmt.Errorf("搜索失败: %w", err)
-	}
-	if len(tracks) == 0 {
-		return fmt.Errorf("未搜索到与 %q 相关的歌曲", keyword)
-	}
-
-	target := tracks[0]
-	fmt.Printf("准备播放: %s - %s (%s)\n", target.Name, target.Artist, target.URI)
-
-	lines, synced, lyrErr := client.GetLyrics(ctx, target.ID)
-	if lyrErr != nil {
-		fmt.Printf("歌词拉取失败（不影响播放）: %v\n", lyrErr)
-	} else if len(lines) > 0 {
-		fmt.Printf("已加载歌词 (%d 行, synced=%v), 前 3 行:\n", len(lines), synced)
-		for i := 0; i < len(lines) && i < 3; i++ {
-			fmt.Printf("  [%dms] %s\n", lines[i].StartMs, lines[i].Words)
-		}
-	}
-
-	fmt.Println("正在启动受管 go-librespot 播放引擎 (audio_backend=pulseaudio)...")
 	logFile, _ := os.OpenFile(filepath.Join(cfg.CacheDir, "go-librespot.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if logFile != nil {
 		defer logFile.Close()
 	}
+
 	backend, err := player.StartGoLibrespot(ctx, player.GoLibrespotOptions{
 		RuntimeDir:   cfg.CacheDir,
 		DeviceName:   cfg.DeviceName,
@@ -93,25 +72,43 @@ func run() error {
 		return err
 	}
 	defer func() {
-		fmt.Println("\n正在关闭 go-librespot 子进程...")
 		_ = backend.Close()
 	}()
 
+	if len(os.Args) > 1 && os.Args[1] == "--cli" {
+		keyword := "夜曲"
+		if len(os.Args) > 2 {
+			keyword = strings.Join(os.Args[2:], " ")
+		}
+		return runCLI(ctx, client, backend, keyword)
+	}
+
+	events, err := backend.SubscribeEvents(ctx)
+	if err != nil {
+		return fmt.Errorf("订阅播放事件失败: %w", err)
+	}
+
+	m := ui.NewModel(ctx, client, backend, events, msg)
+	p := tea.NewProgram(m, tea.WithAltScreen())
+	_, err = p.Run()
+	return err
+}
+
+func runCLI(ctx context.Context, client *spotify.Client, backend player.Backend, keyword string) error {
+	tracks, err := client.SearchTracks(ctx, keyword, 5)
+	if err != nil {
+		return err
+	}
+	if len(tracks) == 0 {
+		return fmt.Errorf("未搜索到与 %q 相关的歌曲", keyword)
+	}
+	target := tracks[0]
+	fmt.Printf("正在播放: %s - %s (%s)\n", target.Name, target.Artist, target.URI)
 	if err := backend.PlayContext(ctx, target.URI, ""); err != nil {
-		return fmt.Errorf("触发播放失败: %w", err)
+		return err
 	}
-	fmt.Println("播放指令已下发！按 Enter 或 Ctrl+C 停止并退出...")
-
-	done := make(chan struct{})
-	go func() {
-		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
-		close(done)
-	}()
-
-	select {
-	case <-ctx.Done():
-	case <-done:
-	}
+	fmt.Println("按 Enter 停止并退出...")
+	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 	return nil
 }
 

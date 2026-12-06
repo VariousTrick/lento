@@ -16,6 +16,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 // GoLibrespotOptions 配置受管 go-librespot 子进程的启动参数。
@@ -150,6 +152,124 @@ func (b *GoLibrespotBackend) SetVolume(ctx context.Context, volume int) error {
 	return b.postJSON(ctx, "/player/volume", map[string]any{
 		"volume": volume,
 	})
+}
+
+// SubscribeEvents 连接 go-librespot 的 /events WebSocket 并转发标准化事件。
+func (b *GoLibrespotBackend) SubscribeEvents(ctx context.Context) (<-chan Event, error) {
+	wsURL := strings.Replace(b.baseURL, "http://", "ws://", 1) + "/events"
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	ch := make(chan Event, 32)
+	go func() {
+		defer close(ch)
+		defer conn.Close(websocket.StatusNormalClosure, "")
+		for {
+			_, raw, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			ev, ok := parseGoLibrespotEvent(raw)
+			if !ok {
+				continue
+			}
+			select {
+			case ch <- ev:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return ch, nil
+}
+
+func parseGoLibrespotEvent(raw []byte) (Event, bool) {
+	var envelope struct {
+		Type string          `json:"type"`
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return Event{}, false
+	}
+
+	ev := Event{Type: EventType(envelope.Type)}
+	switch ev.Type {
+	case EventMetadata:
+		var d struct {
+			ContextURI    string   `json:"context_uri"`
+			URI           string   `json:"uri"`
+			Name          string   `json:"name"`
+			ArtistNames   []string `json:"artist_names"`
+			AlbumName     string   `json:"album_name"`
+			AlbumCoverURL string   `json:"album_cover_url"`
+			Position      int64    `json:"position"`
+			Duration      int64    `json:"duration"`
+		}
+		if err := json.Unmarshal(envelope.Data, &d); err != nil {
+			return Event{}, false
+		}
+		ev.ContextURI = d.ContextURI
+		ev.TrackURI = d.URI
+		ev.TrackName = d.Name
+		ev.Artist = strings.Join(d.ArtistNames, ", ")
+		ev.Album = d.AlbumName
+		ev.AlbumCoverURL = d.AlbumCoverURL
+		ev.PositionMs = d.Position
+		ev.DurationMs = d.Duration
+		return ev, true
+	case EventPlaying, EventPaused, EventStopped:
+		var d struct {
+			ContextURI string `json:"context_uri"`
+			URI        string `json:"uri"`
+		}
+		_ = json.Unmarshal(envelope.Data, &d)
+		ev.ContextURI = d.ContextURI
+		ev.TrackURI = d.URI
+		return ev, true
+	case EventSeek:
+		var d struct {
+			URI      string `json:"uri"`
+			Position int64  `json:"position"`
+			Duration int64  `json:"duration"`
+		}
+		_ = json.Unmarshal(envelope.Data, &d)
+		ev.TrackURI = d.URI
+		ev.PositionMs = d.Position
+		ev.DurationMs = d.Duration
+		return ev, true
+	case EventVolume:
+		var d struct {
+			Value int `json:"value"`
+		}
+		_ = json.Unmarshal(envelope.Data, &d)
+		ev.Volume = d.Value
+		return ev, true
+	case EventShuffle:
+		var d struct {
+			Value bool `json:"value"`
+		}
+		_ = json.Unmarshal(envelope.Data, &d)
+		ev.Shuffle = d.Value
+		return ev, true
+	case EventRepeatContext:
+		var d struct {
+			Value bool `json:"value"`
+		}
+		_ = json.Unmarshal(envelope.Data, &d)
+		ev.Repeat = d.Value
+		return ev, true
+	case EventError:
+		var d struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(envelope.Data, &d)
+		ev.Message = d.Message
+		return ev, true
+	default:
+		return Event{}, false
+	}
 }
 
 // Close 发送 SIGTERM 并等待受管子进程退出，可安全重复调用。

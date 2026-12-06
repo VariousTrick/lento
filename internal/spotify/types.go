@@ -1,0 +1,58 @@
+package spotify
+
+// Track 表示标准化后的纯音乐曲目模型（已过滤播客等非 track 条目）。
+type Track struct {
+	URI        string
+	ID         string
+	Name       string
+	Artist     string
+	Album      string
+	CoverURL   string
+	DurationMs int64
+}
+
+// LyricLine 表示单行带毫秒时间戳的同步歌词。
+type LyricLine struct {
+	StartMs int64
+	Words   string
+}
+
+// Profile 表示当前登录用户的核心档案信息。
+type Profile struct {
+	Username string
+	Name     string
+}
+
+// LibraryKind 表示左栏音乐库条目类型。
+type LibraryKind string
+
+const (
+	KindLiked    LibraryKind = "liked"
+	KindPlaylist LibraryKind = "playlist"
+	KindAlbum    LibraryKind = "album"
+	KindArtist   LibraryKind = "artist"
+)
+
+// LibraryItem 表示左栏音乐库中的一个歌单、专辑或艺人条目。
+type LibraryItem struct {
+	URI      string
+	ID       string
+	Kind     LibraryKind
+	Name     string
+	Subtitle string
+}
+
+// HomeCard 表示主页推荐区域中的单个可点击卡片（歌单/专辑/艺人）。
+type HomeCard struct {
+	URI      string
+	Kind     LibraryKind
+	Title    string
+	Subtitle string
+}
+
+// HomeSection 表示主页中的一个推荐分组栏（例如每日推荐、热门合辑）。
+type HomeSection struct {
+	URI   string
+	Title string
+	Cards []HomeCard
+}

@@ -21,7 +21,7 @@
 - **依赖 Spotify Premium 账号**：音频流解密与 Spotify Connect 播放控制受限于官方订阅策略，仅支持 Premium 账号。
 - **不接入播客（Podcast / Show / Episode）**：数据解析层直接过滤非 `spotify:track:` 条目，保持纯音乐体验与列表整洁。
 - **内部 GraphQL 哈希维护风险**：`pathfinder` 依赖 `sha256Hash`（Persisted Query），Spotify 轮换哈希后需更新配置（通过外部 `hashes.json` 热覆盖解决，无需重新编译）。
-- **TUI 具体布局延后敲定**：当前先完成 Step 0–Step 1 的数据与播放底座验证，TUI 视觉布局将在 Step 2 专门细化。
+- **TUI 布局与交互规范已拆分为独立文档**：详见 [UI.md](UI.md)（去除了播客、制作人、列表行内小图与重复迷你封面；右栏仅保留专辑封面与曲目核心信息，独立歌词界面后续单独设计）。
 
 ---
 
