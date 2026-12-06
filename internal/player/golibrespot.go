@@ -167,21 +167,21 @@ func (b *GoLibrespotBackend) SetVolume(ctx context.Context, volume int) error {
 // SetShuffle 调用 POST /player/shuffle_context 切换随机播放。
 func (b *GoLibrespotBackend) SetShuffle(ctx context.Context, enabled bool) error {
 	return b.postJSON(ctx, "/player/shuffle_context", map[string]any{
-		"value": enabled,
+		"shuffle_context": enabled,
 	})
 }
 
 // SetRepeat 调用 POST /player/repeat_context 切换列表循环。
 func (b *GoLibrespotBackend) SetRepeat(ctx context.Context, enabled bool) error {
 	return b.postJSON(ctx, "/player/repeat_context", map[string]any{
-		"value": enabled,
+		"repeat_context": enabled,
 	})
 }
 
 // SetRepeatTrack 调用 POST /player/repeat_track 切换单曲循环。
 func (b *GoLibrespotBackend) SetRepeatTrack(ctx context.Context, enabled bool) error {
 	return b.postJSON(ctx, "/player/repeat_track", map[string]any{
-		"value": enabled,
+		"repeat_track": enabled,
 	})
 }
 

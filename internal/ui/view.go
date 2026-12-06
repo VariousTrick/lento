@@ -36,7 +36,8 @@ func (m Model) renderHeader() string {
 
 	homeTab := tab(1, m.msg.NavHome, m.view == viewHome)
 	queueTab := tab(2, m.msg.NavQueue, m.view == viewQueue)
-	setTab := tab(3, m.msg.NavSettings, m.view == viewSettings)
+	lyricsTab := tab(3, m.msg.NavLyrics, m.view == viewLyrics)
+	setTab := tab(4, m.msg.NavSettings, m.view == viewSettings)
 
 	searchBox := m.styles.muted.Render("🔍 " + m.msg.SearchPlaceholder)
 	if m.searching {
@@ -45,7 +46,7 @@ func (m Model) renderHeader() string {
 		searchBox = m.styles.title.Render("🔍 " + m.searchInput.Value())
 	}
 
-	left := lipgloss.JoinHorizontal(lipgloss.Center, homeTab, " ", queueTab, " ", setTab, "   ", searchBox)
+	left := lipgloss.JoinHorizontal(lipgloss.Center, homeTab, " ", queueTab, " ", lyricsTab, " ", setTab, "   ", searchBox)
 	right := m.styles.playingText.Render("♪ lento")
 	innerW := maxInt(20, m.width-4)
 	gap := maxInt(1, innerW-lipgloss.Width(left)-lipgloss.Width(right))
@@ -54,6 +55,9 @@ func (m Model) renderHeader() string {
 }
 
 func (m Model) renderBody(bodyH int) string {
+	if m.view == viewLyrics {
+		return m.renderLyricsPage(m.width, bodyH)
+	}
 	showLeft := !m.hideLeft && m.width >= 85
 	showRight := !m.hideRight && m.width >= 120
 
@@ -141,7 +145,9 @@ func (m Model) renderMainPanel(w, h int) string {
 	case m.loading:
 		content = m.styles.muted.Render(m.msg.Loading)
 	case m.view == viewHome:
-		content = m.renderHomeContent(innerW, innerH)
+		content, _ = m.layoutHomeGrid(0, 0, innerW, innerH)
+	case m.view == viewArtist:
+		content = m.renderArtistContent(innerW, innerH)
 	case m.view == viewQueue:
 		content = m.renderQueueContent(innerW, innerH)
 	case m.view == viewSettings:
@@ -159,66 +165,47 @@ func (m Model) renderMainPanel(w, h int) string {
 	return box.Width(w - 2).Height(h - 2).Render(content)
 }
 
-func (m Model) renderHomeContent(innerW, innerH int) string {
-	if len(m.homeSections) == 0 {
+func (m Model) renderArtistContent(innerW, innerH int) string {
+	if m.artistDetail == nil {
 		return m.styles.muted.Render(m.msg.Loading)
 	}
+	var lines []string
+	lines = append(lines, m.styles.title.Render("♪ "+truncateWidth(m.artistDetail.Name, innerW-2)))
+	lines = append(lines, m.styles.muted.Render(strings.Repeat("─", innerW)))
 
-	cols := 2
-	if innerW >= 84 {
-		cols = 3
-	}
-	cardW := maxInt(18, (innerW-(cols-1)*2)/cols)
-
-	var allLines []string
-	cursorLine := 0
-	globalIdx := 0
-
-	for sIdx, sec := range m.homeSections {
-		if sIdx > 0 {
-			allLines = append(allLines, "")
-		}
-		if sec.Title != "" {
-			allLines = append(allLines, m.styles.title.Render("▎ "+truncateWidth(sec.Title, innerW-2)))
-		}
-		var rowCards []string
-		rowHasCursor := false
-		for _, c := range sec.Cards {
-			title := truncateWidth(c.Title, cardW-3)
-			sub := truncateWidth(c.Subtitle, cardW-3)
-			if sub == "" {
-				sub = " "
-			}
-			body := m.styles.title.Render(title) + "\n" + m.styles.muted.Render(sub)
-			style := m.styles.card
-			if globalIdx == m.homeCursor && m.focus == focusMain {
-				style = m.styles.cardFocus
-				rowHasCursor = true
-			}
-			rowCards = append(rowCards, style.Width(cardW).Render(body))
-			globalIdx++
-			if len(rowCards) == cols {
-				if rowHasCursor {
-					cursorLine = len(allLines)
-				}
-				joinedRow := lipgloss.JoinHorizontal(lipgloss.Top, rowCards...)
-				allLines = append(allLines, strings.Split(joinedRow, "\n")...)
-				rowCards = nil
-				rowHasCursor = false
-			}
-		}
-		if len(rowCards) > 0 {
-			if rowHasCursor {
-				cursorLine = len(allLines)
-			}
-			joinedRow := lipgloss.JoinHorizontal(lipgloss.Top, rowCards...)
-			allLines = append(allLines, strings.Split(joinedRow, "\n")...)
+	lines = append(lines, m.styles.title.Render(m.msg.ArtistTopTracks))
+	topLen := len(m.artistDetail.TopTracks)
+	for i, tr := range m.artistDetail.TopTracks {
+		row := padRight(fmt.Sprintf("%2d", i+1), 4) +
+			padRight(tr.Name, (innerW-12)*60/100) + " " +
+			padRight(tr.Album, (innerW-12)*35/100) + " " +
+			padRight(formatMs(tr.DurationMs), 6)
+		if i == m.artistCursor && m.focus == focusMain {
+			lines = append(lines, m.styles.selectedRow.Render(row))
+		} else if tr.URI == m.nowURI {
+			lines = append(lines, m.styles.playingText.Render(row))
+		} else {
+			lines = append(lines, m.styles.subtitle.Render(row))
 		}
 	}
 
-	start := scrollOffset(cursorLine, innerH, len(allLines))
-	end := minInt(len(allLines), start+innerH)
-	return strings.Join(allLines[start:end], "\n")
+	if len(m.artistDetail.Albums) > 0 {
+		lines = append(lines, "")
+		lines = append(lines, m.styles.title.Render(m.msg.ArtistAlbums))
+		for i, alb := range m.artistDetail.Albums {
+			idx := topLen + i
+			row := padRight("◎ "+alb.Name, innerW-8) + " " + padRight(alb.Subtitle, 6)
+			if idx == m.artistCursor && m.focus == focusMain {
+				lines = append(lines, m.styles.selectedRow.Render(row))
+			} else {
+				lines = append(lines, m.styles.subtitle.Render(row))
+			}
+		}
+	}
+
+	start := clamp(m.artistTop, 0, maxInt(0, len(lines)-innerH))
+	end := minInt(len(lines), start+innerH)
+	return strings.Join(lines[start:end], "\n")
 }
 
 func (m Model) renderQueueContent(innerW, innerH int) string {
@@ -271,9 +258,16 @@ func (m Model) renderTrackTable(innerW, innerH int) string {
 	}
 
 	showAlbum := innerW >= 64
+	showLiked := m.cfg.ShowTrackLiked && m.listKind != spotify.KindLiked
 	durW := 6
 	idxW := 4
-	remain := innerW - idxW - durW - 4
+	likeW := 0
+	extraGap := 4
+	if showLiked {
+		likeW = 2
+		extraGap += likeW + 1
+	}
+	remain := innerW - idxW - durW - extraGap
 	titleW := remain * 45 / 100
 	artistW := remain - titleW
 	albumW := 0
@@ -289,6 +283,9 @@ func (m Model) renderTrackTable(innerW, innerH int) string {
 	if showAlbum {
 		colHead += " " + padRight(m.msg.ColAlbum, albumW)
 	}
+	if showLiked {
+		colHead += " " + padRight("♥", likeW)
+	}
 	colHead += " " + padRight(m.msg.ColDuration, durW)
 	lines = append(lines, m.styles.muted.Render(colHead))
 	lines = append(lines, m.styles.muted.Render(strings.Repeat("─", innerW)))
@@ -296,31 +293,59 @@ func (m Model) renderTrackTable(innerW, innerH int) string {
 	maxRows := maxInt(1, innerH-len(lines))
 	start := clamp(m.trackTop, 0, maxInt(0, len(tracks)-maxRows))
 	for i := start; i < len(tracks) && i < start+maxRows; i++ {
-		tr := tracks[i]
-		idxText := fmt.Sprintf("%2d", i+1)
-		if tr.URI == m.nowURI {
-			idxText = "▶ "
-		}
-		row := padRight(idxText, idxW) + " " +
-			padRight(tr.Name, titleW) + " " +
-			padRight(tr.Artist, artistW)
-		if showAlbum {
-			row += " " + padRight(tr.Album, albumW)
-		}
-		row += " " + padRight(formatMs(tr.DurationMs), durW)
-
-		if i == m.trackCursor && m.focus == focusMain {
-			lines = append(lines, m.styles.selectedRow.Render(row))
-		} else if tr.URI == m.nowURI {
-			lines = append(lines, m.styles.playingText.Render(row))
-		} else {
-			lines = append(lines, m.styles.subtitle.Render(row))
-		}
+		isCursor := i == m.trackCursor && m.focus == focusMain
+		lines = append(lines, m.renderTrackTableRow(tracks[i], i, isCursor, showAlbum, showLiked, idxW, titleW, artistW, albumW, durW))
 	}
 	if m.loadingMore {
 		lines = append(lines, m.styles.muted.Render(m.msg.LoadingMore))
 	}
 	return strings.Join(lines, "\n")
+}
+
+func (m Model) renderTrackTableRow(tr spotify.Track, idx int, isCursor, showAlbum, showLiked bool, idxW, titleW, artistW, albumW, durW int) string {
+	isPlaying := tr.URI == m.nowURI && m.nowURI != ""
+	idxText := fmt.Sprintf("%2d", idx+1)
+	if isPlaying {
+		idxText = "▶ "
+	}
+
+	prefix := padRight(idxText, idxW) + " " +
+		padRight(tr.Name, titleW) + " " +
+		padRight(tr.Artist, artistW)
+	if showAlbum {
+		prefix += " " + padRight(tr.Album, albumW)
+	}
+	durText := " " + padRight(formatMs(tr.DurationMs), durW)
+
+	rowStyle := m.styles.subtitle
+	switch {
+	case isCursor && isPlaying:
+		rowStyle = m.styles.selectedPlayingRow
+	case isCursor:
+		rowStyle = m.styles.selectedRow
+	case isPlaying:
+		rowStyle = m.styles.playingRow
+	}
+
+	if !showLiked {
+		return rowStyle.Render(prefix + durText)
+	}
+
+	heartText := "  "
+	isLiked := m.likedMap[tr.URI]
+	if isLiked {
+		heartText = "♥ "
+	}
+	if !isLiked {
+		return rowStyle.Render(prefix + " " + heartText + durText)
+	}
+
+	// 已收藏时保持整行背景底色连续，仅把 ♥ 图标染成亮粉红色以保证清晰辨识。
+	heartStyle := m.styles.likedHeart
+	if isCursor || isPlaying {
+		heartStyle = rowStyle.Foreground(colorHeart)
+	}
+	return rowStyle.Render(prefix+" ") + heartStyle.Render(heartText) + rowStyle.Render(durText)
 }
 
 func (m Model) renderNowPlayingPanel(w, h int) string {
@@ -399,7 +424,15 @@ func (m Model) renderFooter() string {
 		volStr = truncateWidth("Err: "+m.statusErr, 26)
 	}
 	sep := m.styles.muted.Render(" · ")
-	statusText := shufStyle.Render(shufText) + sep + repStyle.Render(repText) + sep + m.styles.subtitle.Render(volStr)
+	likePart := ""
+	if m.nowURI != "" {
+		if m.likedMap[m.nowURI] {
+			likePart = m.styles.likedHeart.Render("♥") + sep
+		} else {
+			likePart = m.styles.muted.Render("♡") + sep
+		}
+	}
+	statusText := likePart + shufStyle.Render(shufText) + sep + repStyle.Render(repText) + sep + m.styles.subtitle.Render(volStr)
 
 	leftMax := maxInt(10, rightW-lipgloss.Width(statusText)-2)
 	var line1Left string
@@ -465,9 +498,13 @@ func (m Model) renderHelpModal() string {
 		"  s              切换随机播放",
 		"  r              切换循环（关 -> 列表循环 -> 单曲循环）",
 		"  f              左栏切过滤 / 主区点赞与取消点赞",
+		"  t              列表开关收藏标记显示",
 		"  a              将当前曲目加入待播队列",
-		"  Ctrl+F / /     全局搜索",
-		"  1 / 2 / 3      切换 主页 / 队列 / 设置",
+		"  e / E          进入当前选中曲目 / 正在播放歌曲的艺人页",
+		"  Ctrl+F         全网搜索 Spotify",
+		"  /              当前列表本地过滤",
+		"  1 / 2 / 3 / 4  切换 主页 / 队列 / 歌词 / 设置",
+		"  L              一键进出独立全屏歌词页",
 		"  [ / ]          折叠或展开左栏 / 右栏",
 		"  - / =          音量减 / 加",
 		"  q              退出 lento",

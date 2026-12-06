@@ -44,9 +44,10 @@ type Config struct {
 	DeviceName   string        `toml:"device_name"`
 	Bitrate      int           `toml:"bitrate"`
 	AudioBackend string        `toml:"audio_backend"`
-	CoverMode    string        `toml:"cover_mode"`
-	Language     string        `toml:"language"`
-	Playback     PlaybackState `toml:"playback"`
+	CoverMode      string        `toml:"cover_mode"`
+	Language       string        `toml:"language"`
+	ShowTrackLiked bool          `toml:"show_track_liked"`
+	Playback       PlaybackState `toml:"playback"`
 	Keys         Keybindings   `toml:"keybindings"`
 }
 

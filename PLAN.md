@@ -29,8 +29,9 @@
 - [x] 设置页增加“退出登录 / 切换账号”功能
 - [x] 实机运行 `/tmp/lento` 验证秒开速度、向上翻页、返回栈与切账号流程
 
-## Step 3：功能与视觉进阶（暂不做智能随机）
-- [ ] 主页卡片接入 Kitty / Sixel 高清小封面
-- [ ] 新增艺人详情页（热门曲目 + 专辑）与 `a` 键加入待播队列
-- [ ] 独立全屏同步歌词界面（接 `color-lyrics` 与 LRCLIB 兜底）
-- [ ] 补齐 `README.md`、`DEVELOPMENT.md`、`KEYBINDINGS.md` 与桌面 `.desktop` + `assets/lento.svg` 安装配置
+## Step 3：功能与视觉进阶（已完成核心开发，待实机验收）
+- [x] 主页卡片接入 Kitty / Sixel / HalfBlock 小封面（`home_view.go`，滚动时按可视区坐标动态重绘与清理）
+- [x] 新增左栏关注艺人（`Artists`）与艺人详情页（热门曲目 + 专辑作品）
+- [x] 新增独立全屏同步歌词界面（`L` / `3` 键进出，接入 `color-lyrics` 与 LRCLIB 兜底）
+- [ ] 实机运行 `/tmp/lento` 验收主页小封面、艺人页与全屏歌词滚动效果
+- [ ] 补齐 `README.md`、`DEVELOPMENT.md` 与桌面 `.desktop` + `assets/lento.svg` 安装配置

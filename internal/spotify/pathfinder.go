@@ -122,7 +122,10 @@ func (c *Client) GetLibraryItems(ctx context.Context, filter string, limit int) 
 								TypeName string `json:"__typename"`
 								URI      string `json:"uri"`
 								Name     string `json:"name"`
-								OwnerV2  struct {
+								Profile  struct {
+									Name string `json:"name"`
+								} `json:"profile"`
+								OwnerV2 struct {
 									Data struct {
 										Name string `json:"name"`
 									} `json:"data"`
@@ -172,6 +175,19 @@ func (c *Client) GetLibraryItems(ctx context.Context, filter string, limit int) 
 					Kind:     KindAlbum,
 					Name:     d.Name,
 					Subtitle: sub,
+				})
+			}
+		case "Artist":
+			if strings.HasPrefix(d.URI, "spotify:artist:") {
+				name := d.Profile.Name
+				if name == "" {
+					name = d.Name
+				}
+				out = append(out, LibraryItem{
+					URI:  d.URI,
+					ID:   strings.TrimPrefix(d.URI, "spotify:artist:"),
+					Kind: KindArtist,
+					Name: name,
 				})
 			}
 		}
@@ -296,6 +312,7 @@ func (c *Client) GetTrack(ctx context.Context, trackURI string) (Track, error) {
 				} `json:"albumOfTrack"`
 				FirstArtist struct {
 					Items []struct {
+						URI     string `json:"uri"`
 						Profile struct {
 							Name string `json:"name"`
 						} `json:"profile"`
@@ -303,6 +320,7 @@ func (c *Client) GetTrack(ctx context.Context, trackURI string) (Track, error) {
 				} `json:"firstArtist"`
 				OtherArtists struct {
 					Items []struct {
+						URI     string `json:"uri"`
 						Profile struct {
 							Name string `json:"name"`
 						} `json:"profile"`
@@ -321,14 +339,21 @@ func (c *Client) GetTrack(ctx context.Context, trackURI string) (Track, error) {
 	}
 
 	var artists []string
+	artistURI := ""
 	for _, a := range t.FirstArtist.Items {
 		if a.Profile.Name != "" {
 			artists = append(artists, a.Profile.Name)
+		}
+		if artistURI == "" && strings.HasPrefix(a.URI, "spotify:artist:") {
+			artistURI = a.URI
 		}
 	}
 	for _, a := range t.OtherArtists.Items {
 		if a.Profile.Name != "" {
 			artists = append(artists, a.Profile.Name)
+		}
+		if artistURI == "" && strings.HasPrefix(a.URI, "spotify:artist:") {
+			artistURI = a.URI
 		}
 	}
 
@@ -341,6 +366,7 @@ func (c *Client) GetTrack(ctx context.Context, trackURI string) (Track, error) {
 		ID:         strings.TrimPrefix(uri, "spotify:track:"),
 		Name:       t.Name,
 		Artist:     strings.Join(artists, ", "),
+		ArtistURI:  artistURI,
 		Album:      t.AlbumOfTrack.Name,
 		CoverURL:   pickBestImage(t.AlbumOfTrack.CoverArt.Sources),
 		DurationMs: t.Duration.TotalMilliseconds,
@@ -402,6 +428,112 @@ func (c *Client) GetAlbumTracks(ctx context.Context, albumURI string, offset, li
 	return tracks, alb.TracksV2.TotalCount, nil
 }
 
+// GetArtistDetail 拉取艺人热门曲目与专辑作品。
+func (c *Client) GetArtistDetail(ctx context.Context, artistURI string) (*ArtistDetail, error) {
+	if !strings.HasPrefix(artistURI, "spotify:artist:") {
+		return nil, fmt.Errorf("无效的艺人 URI: %s", artistURI)
+	}
+	raw, err := c.queryPathfinder(ctx, "queryArtistOverview", map[string]any{
+		"uri":          artistURI,
+		"locale":       "",
+		"preReleaseV2": false,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	var resp struct {
+		Data struct {
+			ArtistUnion struct {
+				URI     string `json:"uri"`
+				Profile struct {
+					Name string `json:"name"`
+				} `json:"profile"`
+				Discography struct {
+					TopTracks struct {
+						Items []struct {
+							Track json.RawMessage `json:"track"`
+						} `json:"items"`
+					} `json:"topTracks"`
+					Albums struct {
+						Items []struct {
+							Releases struct {
+								Items []struct {
+									URI  string `json:"uri"`
+									Name string `json:"name"`
+									Date struct {
+										Year int `json:"year"`
+									} `json:"date"`
+								} `json:"items"`
+							} `json:"releases"`
+						} `json:"items"`
+					} `json:"albums"`
+					Singles struct {
+						Items []struct {
+							Releases struct {
+								Items []struct {
+									URI  string `json:"uri"`
+									Name string `json:"name"`
+									Date struct {
+										Year int `json:"year"`
+									} `json:"date"`
+								} `json:"items"`
+							} `json:"releases"`
+						} `json:"items"`
+					} `json:"singles"`
+				} `json:"discography"`
+			} `json:"artistUnion"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, err
+	}
+
+	au := resp.Data.ArtistUnion
+	detail := &ArtistDetail{
+		URI:  artistURI,
+		Name: au.Profile.Name,
+	}
+	for _, row := range au.Discography.TopTracks.Items {
+		if tr, ok := normalizeTrack(row.Track, ""); ok {
+			detail.TopTracks = append(detail.TopTracks, tr)
+		}
+	}
+	appendReleases := func(items []struct {
+		Releases struct {
+			Items []struct {
+				URI  string `json:"uri"`
+				Name string `json:"name"`
+				Date struct {
+					Year int `json:"year"`
+				} `json:"date"`
+			} `json:"items"`
+		} `json:"releases"`
+	}) {
+		for _, item := range items {
+			for _, rel := range item.Releases.Items {
+				if !strings.HasPrefix(rel.URI, "spotify:album:") {
+					continue
+				}
+				sub := detail.Name
+				if rel.Date.Year > 0 {
+					sub = fmt.Sprintf("%d", rel.Date.Year)
+				}
+				detail.Albums = append(detail.Albums, LibraryItem{
+					URI:      rel.URI,
+					ID:       strings.TrimPrefix(rel.URI, "spotify:album:"),
+					Kind:     KindAlbum,
+					Name:     rel.Name,
+					Subtitle: sub,
+				})
+			}
+		}
+	}
+	appendReleases(au.Discography.Albums.Items)
+	appendReleases(au.Discography.Singles.Items)
+	return detail, nil
+}
+
 // GetHomeSections 拉取主页个性化推荐栏目，并过滤播客与有声书卡片。
 func (c *Client) GetHomeSections(ctx context.Context) ([]HomeSection, error) {
 	vars := map[string]any{
@@ -433,7 +565,23 @@ func (c *Client) GetHomeSections(ctx context.Context) ([]HomeSection, error) {
 											URI         string `json:"uri"`
 											Name        string `json:"name"`
 											Description string `json:"description"`
-											OwnerV2     struct {
+											Images      struct {
+												Items []struct {
+													Sources []rawImage `json:"sources"`
+												} `json:"items"`
+											} `json:"images"`
+											CoverArt struct {
+												Sources []rawImage `json:"sources"`
+											} `json:"coverArt"`
+											Profile struct {
+												Name string `json:"name"`
+											} `json:"profile"`
+											Visuals struct {
+												AvatarImage struct {
+													Sources []rawImage `json:"sources"`
+												} `json:"avatarImage"`
+											} `json:"visuals"`
+											OwnerV2 struct {
 												Data struct {
 													Name string `json:"name"`
 												} `json:"data"`
@@ -475,11 +623,16 @@ func (c *Client) GetHomeSections(ctx context.Context) ([]HomeSection, error) {
 				if sub == "" && d.OwnerV2.Data.Name != "" && d.OwnerV2.Data.Name != "Spotify" {
 					sub = d.OwnerV2.Data.Name
 				}
+				coverURL := ""
+				if len(d.Images.Items) > 0 {
+					coverURL = pickBestImage(d.Images.Items[0].Sources)
+				}
 				cards = append(cards, HomeCard{
 					URI:      d.URI,
 					Kind:     KindPlaylist,
 					Title:    d.Name,
 					Subtitle: sub,
+					CoverURL: coverURL,
 				})
 			case "Album":
 				if !strings.HasPrefix(d.URI, "spotify:album:") {
@@ -494,6 +647,21 @@ func (c *Client) GetHomeSections(ctx context.Context) ([]HomeSection, error) {
 					Kind:     KindAlbum,
 					Title:    d.Name,
 					Subtitle: sub,
+					CoverURL: pickBestImage(d.CoverArt.Sources),
+				})
+			case "Artist":
+				if !strings.HasPrefix(d.URI, "spotify:artist:") {
+					continue
+				}
+				name := d.Profile.Name
+				if name == "" {
+					name = d.Name
+				}
+				cards = append(cards, HomeCard{
+					URI:      d.URI,
+					Kind:     KindArtist,
+					Title:    name,
+					CoverURL: pickBestImage(d.Visuals.AvatarImage.Sources),
 				})
 			}
 		}

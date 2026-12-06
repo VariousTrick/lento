@@ -6,6 +6,7 @@ type Track struct {
 	ID         string
 	Name       string
 	Artist     string
+	ArtistURI  string
 	Album      string
 	CoverURL   string
 	DurationMs int64
@@ -48,6 +49,15 @@ type HomeCard struct {
 	Kind     LibraryKind
 	Title    string
 	Subtitle string
+	CoverURL string
+}
+
+// ArtistDetail 表示艺人详情页（热门歌曲与专辑作品）。
+type ArtistDetail struct {
+	URI       string
+	Name      string
+	TopTracks []Track
+	Albums    []LibraryItem
 }
 
 // HomeSection 表示主页中的一个推荐分组栏（例如每日推荐、热门合辑）。

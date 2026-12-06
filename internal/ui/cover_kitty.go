@@ -64,3 +64,8 @@ func clearKittyCover() {
 func deleteKittyCoverByID(imageID int) {
 	_, _ = os.Stdout.WriteString(fmt.Sprintf("\x1b_Ga=d,d=I,i=%d,q=2\x1b\\", imageID))
 }
+
+// deleteKittyCoverRange 批量删除指定 ID 区间（含首尾）的 Kitty 图形图层。
+func deleteKittyCoverRange(fromID, toID int) {
+	_, _ = os.Stdout.WriteString(fmt.Sprintf("\x1b_Ga=d,d=R,x=%d,y=%d,q=2\x1b\\", fromID, toID))
+}

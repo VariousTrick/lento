@@ -10,22 +10,28 @@ var (
 	colorBorder   = lipgloss.Color("#313244")
 	colorFocusBdr = lipgloss.Color("#1DB954")
 	colorRowHl    = lipgloss.Color("#262738")
+	colorPlayBg   = lipgloss.Color("#172A1F")
+	colorPlaySel  = lipgloss.Color("#1F3728")
+	colorHeart    = lipgloss.Color("#F38BA8")
 )
 
 type themeStyles struct {
-	header      lipgloss.Style
-	tabActive   lipgloss.Style
-	tabNormal   lipgloss.Style
-	panel       lipgloss.Style
-	panelFocus  lipgloss.Style
-	title       lipgloss.Style
-	subtitle    lipgloss.Style
-	muted       lipgloss.Style
-	playingText lipgloss.Style
-	selectedRow lipgloss.Style
-	card        lipgloss.Style
-	cardFocus   lipgloss.Style
-	footer      lipgloss.Style
+	header             lipgloss.Style
+	tabActive          lipgloss.Style
+	tabNormal          lipgloss.Style
+	panel              lipgloss.Style
+	panelFocus         lipgloss.Style
+	title              lipgloss.Style
+	subtitle           lipgloss.Style
+	muted              lipgloss.Style
+	playingText        lipgloss.Style
+	playingRow         lipgloss.Style
+	selectedRow        lipgloss.Style
+	selectedPlayingRow lipgloss.Style
+	likedHeart         lipgloss.Style
+	card               lipgloss.Style
+	cardFocus          lipgloss.Style
+	footer             lipgloss.Style
 }
 
 func newThemeStyles() themeStyles {
@@ -62,17 +68,28 @@ func newThemeStyles() themeStyles {
 		playingText: lipgloss.NewStyle().
 			Foreground(colorGreen).
 			Bold(true),
+		playingRow: lipgloss.NewStyle().
+			Background(colorPlayBg).
+			Foreground(colorGreen).
+			Bold(true),
 		selectedRow: lipgloss.NewStyle().
 			Background(colorRowHl).
 			Foreground(colorText).
 			Bold(true),
-		// 主页卡片去掉全边框，改用无框紧凑排版，仅选中项保留左侧绿色高亮提示。
+		selectedPlayingRow: lipgloss.NewStyle().
+			Background(colorPlaySel).
+			Foreground(colorGreen).
+			Bold(true),
+		likedHeart: lipgloss.NewStyle().
+			Foreground(colorHeart).
+			Bold(true),
+		// 主页卡片：未选中项使用 HiddenBorder 与选中项 RoundedBorder 保持完全相同的盒模型宽度，彻底消除列偏移。
 		card: lipgloss.NewStyle().
+			Border(lipgloss.HiddenBorder()).
 			Padding(0, 1),
 		cardFocus: lipgloss.NewStyle().
-			Border(lipgloss.Border{Left: "▎"}, false, false, false, true).
+			Border(lipgloss.RoundedBorder()).
 			BorderForeground(colorGreen).
-			Background(colorRowHl).
 			Padding(0, 1),
 		footer: lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).

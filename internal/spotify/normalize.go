@@ -24,6 +24,7 @@ type rawTrackData struct {
 	} `json:"albumOfTrack"`
 	Artists struct {
 		Items []struct {
+			URI     string `json:"uri"`
 			Profile struct {
 				Name string `json:"name"`
 			} `json:"profile"`
@@ -50,9 +51,13 @@ func normalizeTrack(raw json.RawMessage, fallbackURI string) (Track, bool) {
 	}
 
 	artists := make([]string, 0, len(d.Artists.Items))
+	artistURI := ""
 	for _, a := range d.Artists.Items {
 		if a.Profile.Name != "" {
 			artists = append(artists, a.Profile.Name)
+		}
+		if artistURI == "" && strings.HasPrefix(a.URI, "spotify:artist:") {
+			artistURI = a.URI
 		}
 	}
 
@@ -61,6 +66,7 @@ func normalizeTrack(raw json.RawMessage, fallbackURI string) (Track, bool) {
 		ID:         strings.TrimPrefix(uri, "spotify:track:"),
 		Name:       d.Name,
 		Artist:     strings.Join(artists, ", "),
+		ArtistURI:  artistURI,
 		Album:      d.AlbumOfTrack.Name,
 		CoverURL:   pickBestImage(d.AlbumOfTrack.CoverArt.Sources),
 		DurationMs: d.Duration.TotalMilliseconds,

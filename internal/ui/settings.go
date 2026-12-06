@@ -9,7 +9,7 @@ import (
 	"lento/internal/i18n"
 )
 
-const settingsItemCount = 5
+const settingsItemCount = 6
 
 func (m *Model) cycleSetting(delta int) tea.Cmd {
 	switch m.settingCursor {
@@ -38,6 +38,8 @@ func (m *Model) cycleSetting(delta int) tea.Cmd {
 		m.coverProto = resolveCoverProtocol(m.cfg.CoverMode)
 		m.refreshCoverRender()
 	case 4:
+		m.cfg.ShowTrackLiked = !m.cfg.ShowTrackLiked
+	case 5:
 		// 退出登录：清除本地凭据并安全退出程序，下次启动重新授权或切换账号。
 		if m.tokenMgr != nil {
 			_ = m.tokenMgr.Logout()
@@ -73,6 +75,10 @@ func (m Model) renderSettingsContent(innerW int) string {
 	lines = append(lines, m.styles.title.Render(truncateWidth(m.msg.SettingsTitle, innerW)))
 	lines = append(lines, m.styles.muted.Render(strings.Repeat("─", innerW)))
 
+	likedState := m.msg.StateOff
+	if m.cfg.ShowTrackLiked {
+		likedState = m.msg.StateOn
+	}
 	rows := []struct {
 		label string
 		value string
@@ -81,12 +87,13 @@ func (m Model) renderSettingsContent(innerW int) string {
 		{m.msg.SettingBitrate, fmt.Sprintf("%d kbps", m.cfg.Bitrate)},
 		{m.msg.SettingBackend, m.cfg.AudioBackend},
 		{m.msg.SettingCover, fmt.Sprintf("%s (%s)", m.cfg.CoverMode, m.coverProto)},
+		{m.msg.SettingShowLiked, likedState},
 		{m.msg.SettingAccount, m.msg.SettingLogoutAct},
 	}
 
 	for i, r := range rows {
 		text := padRight(r.label, 24) + "◀ " + padRight(r.value, 32) + " ▶"
-		if i == 4 {
+		if i == 5 {
 			text = padRight(r.label, 24) + r.value
 		}
 		if i == m.settingCursor && m.focus == focusMain {

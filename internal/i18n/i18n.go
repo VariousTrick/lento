@@ -15,6 +15,11 @@ type Messages struct {
 	NavHome           string `json:"nav_home"`
 	NavQueue          string `json:"nav_queue"`
 	NavSettings       string `json:"nav_settings"`
+	NavLyrics         string `json:"nav_lyrics"`
+	LyricsEmpty       string `json:"lyrics_empty"`
+	LyricsLoading     string `json:"lyrics_loading"`
+	ArtistTopTracks   string `json:"artist_top_tracks"`
+	ArtistAlbums      string `json:"artist_albums"`
 	SearchPlaceholder string `json:"search_placeholder"`
 	FilterPlaceholder string `json:"filter_placeholder"`
 	LibraryTitle      string `json:"library_title"`
@@ -42,6 +47,7 @@ type Messages struct {
 	SettingBitrate    string `json:"setting_bitrate"`
 	SettingBackend    string `json:"setting_backend"`
 	SettingCover      string `json:"setting_cover"`
+	SettingShowLiked  string `json:"setting_show_liked"`
 	SettingAccount    string `json:"setting_account"`
 	SettingLogoutAct  string `json:"setting_logout_action"`
 	EngineStarting    string `json:"engine_starting"`
