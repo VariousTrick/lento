@@ -16,6 +16,7 @@ import (
 	"lento/internal/config"
 	"lento/internal/i18n"
 	"lento/internal/lyrics"
+	"lento/internal/mpris"
 	"lento/internal/player"
 	"lento/internal/spotify"
 )
@@ -127,7 +128,10 @@ type Model struct {
 	queue         []player.QueueTrack
 	queueCursor   int
 	queueTop      int
-	likedMap      map[string]bool
+	likedMap         map[string]bool
+	likedMetaMap     map[string]bool
+	likedIndexLoaded bool
+	likedIndexing    bool
 	showHelp      bool
 	toast         string
 	toastUntil    time.Time
@@ -161,6 +165,8 @@ type Model struct {
 	durationMs      int64
 	lastSyncAt      time.Time
 	volume          int
+	mprisSrv        *mpris.Server
+	mprisCh         chan mprisActionMsg
 }
 
 type backendReadyMsg struct {
@@ -260,6 +266,11 @@ type likedCheckedMsg struct {
 	states map[string]bool
 }
 
+type likedIndexMsg struct {
+	uris []string
+	keys []string
+}
+
 type actionToastMsg struct {
 	text         string
 	refreshQueue bool
@@ -309,6 +320,7 @@ func NewModel(
 		homeCovers:        make(map[string]image.Image),
 		homeCoversLoading: make(map[string]bool),
 		likedMap:          make(map[string]bool),
+		likedMetaMap:      make(map[string]bool),
 		loading:         true,
 		backendStarting: true,
 		shuffle:         cfg.Playback.Shuffle,
@@ -317,8 +329,12 @@ func NewModel(
 	}
 }
 
-// CloseBackend 回收后台受管播放子进程。
+// CloseBackend 回收后台受管播放子进程与系统 MPRIS 服务。
 func (m *Model) CloseBackend() {
+	if m.mprisSrv != nil {
+		m.mprisSrv.Close()
+		m.mprisSrv = nil
+	}
 	if m.backend != nil {
 		_ = m.backend.Close()
 		m.backend = nil
@@ -351,7 +367,7 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.backend = msg.backend
 		m.events = msg.events
-		return m, tea.Batch(m.cmdSyncSavedPlaybackState(), m.cmdNextPlayerEvent(), m.cmdLoadQueue())
+		return m, tea.Batch(m.cmdSyncSavedPlaybackState(), m.cmdNextPlayerEvent(), m.cmdLoadQueue(), m.initMPRIS())
 
 	case tickMsg:
 		if m.toast != "" && time.Now().After(m.toastUntil) {
@@ -453,6 +469,9 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.kind == spotify.KindLiked {
 			for _, tr := range msg.tracks {
 				m.likedMap[tr.URI] = true
+				if k := normalizeTrackKey(tr.Name, tr.Artist); k != "" {
+					m.likedMetaMap[k] = true
+				}
 			}
 		}
 		if msg.offset == 0 {
@@ -503,7 +522,11 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 		m.contextURI = ""
 		m.view = viewSearch
 		m.focus = focusMain
-		return m, tea.Batch(m.cmdCheckTracksLiked(msg.tracks), m.scheduleGraphicRedraw())
+		m.cleanupLeftoverKittyLayers(viewSearch)
+		if m.cfg.ShowTrackLiked {
+			return m, tea.Batch(m.cmdCheckTracksLiked(msg.tracks), m.scheduleGraphicRedraw())
+		}
+		return m, m.scheduleGraphicRedraw()
 
 	case queueLoadedMsg:
 		if msg.err == nil {
@@ -517,6 +540,17 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 	case likedCheckedMsg:
 		for u, saved := range msg.states {
 			m.likedMap[u] = saved
+		}
+		return m, nil
+
+	case likedIndexMsg:
+		m.likedIndexing = false
+		m.likedIndexLoaded = true
+		for _, u := range msg.uris {
+			m.likedMap[u] = true
+		}
+		for _, k := range msg.keys {
+			m.likedMetaMap[k] = true
 		}
 		return m, nil
 
@@ -550,6 +584,7 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 			if msg.track.Album != "" {
 				m.nowAlbum = msg.track.Album
 			}
+			m.syncMPRIS()
 		}
 		return m, tea.Batch(cmds...)
 
@@ -607,6 +642,9 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 	case playerEventMsg:
 		cmd := m.applyPlayerEvent(msg.ev)
 		return m, tea.Batch(cmd, m.cmdNextPlayerEvent())
+
+	case mprisActionMsg:
+		return m, m.handleMPRISAction(msg)
 
 	case playerClosedMsg:
 		return m, nil
@@ -1137,6 +1175,9 @@ func (m *Model) applyPlayerEvent(ev player.Event) tea.Cmd {
 			m.cmdFetchLocalizedTrack(ev.TrackURI),
 			m.cmdCheckSingleLiked(ev.TrackURI),
 		}
+		if idxCmd := m.ensureLikedIndexLoaded(); idxCmd != nil {
+			cmds = append(cmds, idxCmd)
+		}
 		// go-librespot 在未起播前（state.tracks == nil）会忽略 /player/shuffle_context；
 		// 首次拿到曲目元数据时上下文已建立，此时补同步保存的随机偏好即可真正洗牌队列。
 		if !m.shuffleSynced && m.shuffle && m.backend != nil {
@@ -1153,6 +1194,7 @@ func (m *Model) applyPlayerEvent(ev player.Event) tea.Cmd {
 			m.lyricsCoverArt = ""
 			cmds = append(cmds, m.cmdFetchCover(ev.AlbumCoverURL))
 		}
+		m.syncMPRIS()
 		return tea.Batch(cmds...)
 	case player.EventQueue:
 		return m.cmdLoadQueue()
@@ -1167,33 +1209,43 @@ func (m *Model) applyPlayerEvent(ev player.Event) tea.Cmd {
 			m.shuffleSynced = true
 			cmds = append(cmds, m.cmdApplyShuffle(true))
 		}
+		m.syncMPRIS()
 		return tea.Batch(cmds...)
 	case player.EventPaused:
 		m.playing = false
+		m.syncMPRIS()
 	case player.EventStopped:
 		m.playing = false
 		m.shuffleSynced = false
 		m.posMs = 0
+		m.syncMPRIS()
 	case player.EventSeek:
 		m.posMs = ev.PositionMs
 		m.durationMs = ev.DurationMs
 		m.lastSyncAt = time.Now()
+		if m.mprisSrv != nil {
+			m.mprisSrv.EmitSeeked(m.posMs * 1000)
+		}
 	case player.EventVolume:
 		m.volume = ev.Volume
+		m.syncMPRIS()
 	case player.EventShuffle:
 		m.shuffle = ev.Shuffle
+		m.syncMPRIS()
 	case player.EventRepeatContext:
 		if ev.Repeat {
 			m.repeatMode = 1
 		} else if m.repeatMode == 1 {
 			m.repeatMode = 0
 		}
+		m.syncMPRIS()
 	case player.EventRepeatTrack:
 		if ev.Repeat {
 			m.repeatMode = 2
 		} else if m.repeatMode == 2 {
 			m.repeatMode = 0
 		}
+		m.syncMPRIS()
 	case player.EventError:
 		m.statusErr = ev.Message
 		m.errUntil = time.Now().Add(5 * time.Second)
@@ -1577,15 +1629,23 @@ func (m Model) cmdNextPlayerEvent() tea.Cmd {
 
 func (m Model) handleToggleLike() (tea.Model, tea.Cmd) {
 	targetURI := m.nowURI
+	targetName := m.nowName
+	targetArtist := m.nowArtist
 	tracks := m.filteredTracks()
 	if m.focus == focusMain && (m.view == viewPlaylist || m.view == viewSearch) && len(tracks) > 0 && m.trackCursor < len(tracks) {
-		targetURI = tracks[m.trackCursor].URI
+		tr := tracks[m.trackCursor]
+		targetURI = tr.URI
+		targetName = tr.Name
+		targetArtist = tr.Artist
 	}
 	if targetURI == "" {
 		return m, nil
 	}
-	nextLiked := !m.likedMap[targetURI]
+	nextLiked := !m.isTrackLiked(targetURI, targetName, targetArtist)
 	m.likedMap[targetURI] = nextLiked
+	if k := normalizeTrackKey(targetName, targetArtist); k != "" {
+		m.likedMetaMap[k] = nextLiked
+	}
 
 	toastText := m.msg.LikedToast
 	if !nextLiked {
@@ -1594,6 +1654,61 @@ func (m Model) handleToggleLike() (tea.Model, tea.Cmd) {
 	return m, func() tea.Msg {
 		err := m.data.SetLiked(m.ctx, targetURI, nextLiked)
 		return actionToastMsg{text: toastText, err: err}
+	}
+}
+
+func normalizeTrackKey(name, artist string) string {
+	n := strings.ToLower(strings.TrimSpace(name))
+	if n == "" {
+		return ""
+	}
+	a := strings.ToLower(strings.TrimSpace(artist))
+	if idx := strings.Index(a, ","); idx > 0 {
+		a = strings.TrimSpace(a[:idx])
+	}
+	return n + "|" + a
+}
+
+func (m Model) isTrackLiked(uri, name, artist string) bool {
+	if uri != "" {
+		if saved, ok := m.likedMap[uri]; ok && saved {
+			return true
+		}
+	}
+	if k := normalizeTrackKey(name, artist); k != "" {
+		return m.likedMetaMap[k]
+	}
+	return false
+}
+
+func (m *Model) ensureLikedIndexLoaded() tea.Cmd {
+	if m.likedIndexLoaded || m.likedIndexing {
+		return nil
+	}
+	m.likedIndexing = true
+	return func() tea.Msg {
+		var uris, keys []string
+		offset := 0
+		const page = 100
+		for offset < 2000 {
+			tracks, total, err := m.data.GetLikedTracks(m.ctx, offset, page)
+			if err != nil || len(tracks) == 0 {
+				break
+			}
+			for _, tr := range tracks {
+				if tr.URI != "" {
+					uris = append(uris, tr.URI)
+				}
+				if k := normalizeTrackKey(tr.Name, tr.Artist); k != "" {
+					keys = append(keys, k)
+				}
+			}
+			offset += len(tracks)
+			if offset >= total {
+				break
+			}
+		}
+		return likedIndexMsg{uris: uris, keys: keys}
 	}
 }
 

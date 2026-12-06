@@ -335,7 +335,7 @@ func (m Model) renderTrackTableRow(tr spotify.Track, idx int, isCursor, showAlbu
 	}
 
 	heartText := "  "
-	isLiked := m.likedMap[tr.URI]
+	isLiked := m.isTrackLiked(tr.URI, tr.Name, tr.Artist)
 	if isLiked {
 		heartText = "♥ "
 	}
@@ -429,7 +429,7 @@ func (m Model) renderFooter() string {
 	sep := m.styles.muted.Render(" · ")
 	likePart := ""
 	if m.nowURI != "" {
-		if m.likedMap[m.nowURI] {
+		if m.isTrackLiked(m.nowURI, m.nowName, m.nowArtist) {
 			likePart = m.styles.likedHeart.Render("♥") + sep
 		} else {
 			likePart = m.styles.muted.Render("♡") + sep

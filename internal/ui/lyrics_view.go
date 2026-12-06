@@ -150,7 +150,7 @@ func (m Model) renderLyricsLeftCol(lay lyricsLayout) string {
 	blk = append(blk, lipgloss.PlaceHorizontal(lay.leftBoxW, lipgloss.Center, prog))
 
 	likeIcon := m.styles.muted.Render("♡")
-	if m.likedMap[m.nowURI] {
+	if m.isTrackLiked(m.nowURI, m.nowName, m.nowArtist) {
 		likeIcon = m.styles.likedHeart.Render("♥")
 	}
 	playIcon := "▶"
