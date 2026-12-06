@@ -169,6 +169,18 @@ type Model struct {
 	mprisCh          chan mprisActionMsg
 	artistPicker     []spotify.ArtistRef
 	pickerCursor     int
+	tickActive       bool
+	uiVer            uint64
+	renderCache      *uiRenderCache
+}
+
+type uiRenderCache struct {
+	headerVer uint64
+	headerStr string
+	headerH   int
+	bodyVer   uint64
+	bodyH     int
+	bodyStr   string
 }
 
 type backendReadyMsg struct {
@@ -330,6 +342,8 @@ func NewModel(
 		volume:            cfg.Playback.Volume,
 		lastLyricsActive:  -1,
 		lyricsCursor:      -1,
+		uiVer:             1,
+		renderCache:       &uiRenderCache{},
 	}
 }
 
@@ -350,11 +364,16 @@ func (m Model) Init() tea.Cmd {
 		m.cmdStartBackend(),
 		m.cmdLoadLibrary(),
 		m.cmdLoadHome(),
-		m.cmdTick(),
 	)
 }
 
 func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
+	// 仅在非 tick/纯图形重绘消息时递增 uiVer，使每秒进度刷新复用已渲染好的顶栏与主体区块缓存。
+	switch rawMsg.(type) {
+	case tickMsg, drawGraphicMsg:
+	default:
+		m.uiVer++
+	}
 	switch msg := rawMsg.(type) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
@@ -395,6 +414,10 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 				m.lastLyricsActive = active
 				return m, tea.Batch(m.cmdTick(), m.scheduleGraphicRedraw())
 			}
+		}
+		if !m.playing && m.toast == "" && m.statusErr == "" {
+			m.tickActive = false
+			return m, nil
 		}
 		return m, m.cmdTick()
 
@@ -562,14 +585,14 @@ func (m Model) Update(rawMsg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.statusErr = msg.err.Error()
 			m.errUntil = time.Now().Add(5 * time.Second)
-			return m, nil
+			return m, m.ensureTick()
 		}
 		m.toast = msg.text
 		m.toastUntil = time.Now().Add(3 * time.Second)
 		if msg.refreshQueue {
-			return m, m.cmdLoadQueue()
+			return m, tea.Batch(m.cmdLoadQueue(), m.ensureTick())
 		}
-		return m, nil
+		return m, m.ensureTick()
 
 	case localizedTrackMsg:
 		var cmds []tea.Cmd
@@ -715,6 +738,9 @@ func (m *Model) applyPlayerEvent(ev player.Event) tea.Cmd {
 			cmds = append(cmds, m.cmdFetchCover(ev.AlbumCoverURL))
 		}
 		m.syncMPRIS()
+		if cmd := m.ensureTick(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
 		return tea.Batch(cmds...)
 	case player.EventQueue:
 		return m.cmdLoadQueue()
@@ -736,6 +762,9 @@ func (m *Model) applyPlayerEvent(ev player.Event) tea.Cmd {
 			}))
 		}
 		m.syncMPRIS()
+		if cmd := m.ensureTick(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
 		return tea.Batch(cmds...)
 	case player.EventPaused:
 		m.playing = false
@@ -795,15 +824,19 @@ func (m *Model) applyPlayerEvent(ev player.Event) tea.Cmd {
 	return nil
 }
 
+func (m *Model) ensureTick() tea.Cmd {
+	if m.tickActive || (!m.playing && m.toast == "" && m.statusErr == "") {
+		return nil
+	}
+	m.tickActive = true
+	return m.cmdTick()
+}
+
 func (m Model) cmdTick() tea.Cmd {
-	// 待机降频至 1s、常规播放 250ms，仅全屏歌词同步时保持 100ms 高精度，大幅降低空转重绘开销。
+	// 常规页面播放以 1s 刷新匹配底栏秒级进度，仅全屏歌词同步时保持 100ms 精度；暂停后自动停表零空转。
 	interval := 1000 * time.Millisecond
-	if m.playing {
-		if m.view == viewLyrics {
-			interval = 100 * time.Millisecond
-		} else {
-			interval = 250 * time.Millisecond
-		}
+	if m.playing && m.view == viewLyrics {
+		interval = 100 * time.Millisecond
 	}
 	return tea.Tick(interval, func(t time.Time) tea.Msg {
 		return tickMsg(t)

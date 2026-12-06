@@ -23,10 +23,35 @@ func (m Model) View() string {
 		return m.renderLyricsPage(m.width, m.height)
 	}
 
-	header := m.renderHeader()
+	var header string
+	var headerH int
+	if m.renderCache != nil && m.renderCache.headerVer == m.uiVer && m.renderCache.headerStr != "" {
+		header = m.renderCache.headerStr
+		headerH = m.renderCache.headerH
+	} else {
+		header = m.renderHeader()
+		headerH = lipgloss.Height(header)
+		if m.renderCache != nil {
+			m.renderCache.headerVer = m.uiVer
+			m.renderCache.headerStr = header
+			m.renderCache.headerH = headerH
+		}
+	}
+
 	footer := m.renderFooter()
-	bodyH := maxInt(6, m.height-lipgloss.Height(header)-lipgloss.Height(footer))
-	body := m.renderBody(bodyH)
+	bodyH := maxInt(6, m.height-headerH-lipgloss.Height(footer))
+
+	var body string
+	if m.renderCache != nil && m.renderCache.bodyVer == m.uiVer && m.renderCache.bodyH == bodyH && m.renderCache.bodyStr != "" {
+		body = m.renderCache.bodyStr
+	} else {
+		body = m.renderBody(bodyH)
+		if m.renderCache != nil {
+			m.renderCache.bodyVer = m.uiVer
+			m.renderCache.bodyH = bodyH
+			m.renderCache.bodyStr = body
+		}
+	}
 
 	return lipgloss.JoinVertical(lipgloss.Left, header, body, footer)
 }

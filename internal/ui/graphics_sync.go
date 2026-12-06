@@ -29,7 +29,11 @@ func (m *Model) refreshCoverRender() {
 	if m.coverProto == ProtoHalfBlock {
 		m.nowCoverArt = encodeHalfBlock(m.nowCoverImg, 24, 12)
 		m.nowMiniCoverArt = encodeHalfBlock(m.nowCoverImg, 8, 4)
-		m.lyricsCoverArt = encodeHalfBlock(m.nowCoverImg, 28, 14)
+		if m.view == viewLyrics {
+			m.lyricsCoverArt = encodeHalfBlock(m.nowCoverImg, 28, 14)
+		} else {
+			m.lyricsCoverArt = ""
+		}
 		return
 	}
 	m.nowCoverArt = emptyPlaceholder(24, 12)

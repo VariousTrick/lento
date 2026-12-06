@@ -6,6 +6,8 @@ import (
 	"image/color"
 	"testing"
 
+	"lento/internal/config"
+	"lento/internal/i18n"
 	"lento/internal/spotify"
 )
 
@@ -55,4 +57,45 @@ func BenchmarkFilteredTracks_5000(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		_ = m.filteredTracks()
 	}
+}
+
+func BenchmarkView_FullVsCachedTick(b *testing.B) {
+	tracks := make([]spotify.Track, 60)
+	for i := range tracks {
+		tracks[i] = spotify.Track{
+			URI:        fmt.Sprintf("spotify:track:%d", i),
+			Name:       fmt.Sprintf("Song Title %d", i),
+			Artist:     "Artist Name",
+			Album:      "Album Name",
+			DurationMs: 220000,
+		}
+	}
+	msg, _ := i18n.Load("zh-CN")
+	m := Model{
+		cfg:         &config.Config{},
+		msg:         msg,
+		width:       160,
+		height:      45,
+		view:        viewPlaylist,
+		focus:       focusMain,
+		tracks:      tracks,
+		uiVer:       1,
+		renderCache: &uiRenderCache{},
+		styles:      newThemeStyles(),
+	}
+
+	b.Run("ColdOrChanged", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			m.uiVer++
+			_ = m.View()
+		}
+	})
+	b.Run("CachedTick", func(b *testing.B) {
+		m.uiVer++
+		_ = m.View()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			_ = m.View()
+		}
+	})
 }

@@ -193,6 +193,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		_ = m.cfg.Save()
 		if m.cfg.ShowTrackLiked {
 			m.toast = m.msg.TrackLikedOnToast
+			m.toastUntil = time.Now().Add(3 * time.Second)
 			cmds := []tea.Cmd{}
 			if idxCmd := m.ensureLikedIndexLoaded(); idxCmd != nil {
 				cmds = append(cmds, idxCmd)
@@ -200,11 +201,15 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if m.listKind != spotify.KindLiked && len(m.tracks) > 0 {
 				cmds = append(cmds, m.cmdCheckTracksLiked(m.tracks))
 			}
+			if tc := m.ensureTick(); tc != nil {
+				cmds = append(cmds, tc)
+			}
 			return m, tea.Batch(cmds...)
 		} else {
 			m.toast = m.msg.TrackLikedOffToast
+			m.toastUntil = time.Now().Add(3 * time.Second)
+			return m, m.ensureTick()
 		}
-		return m, nil
 	case "j", "down":
 		m.moveCursor(1)
 		return m, tea.Batch(m.maybeLoadMoreTracks(), m.redrawIfHome())
