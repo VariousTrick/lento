@@ -35,4 +35,4 @@
 - [x] 新增独立全屏沉浸歌词界面（`L` / `3` 键进出，艺人图/封面高斯模糊背景 + 1:1 锐利大字 + `j/k` 选句 `Enter` 跳转 + 非 Kitty 回退）
 - [x] 接入 Linux MPRIS2 D-Bus 系统级媒体显示与双向控制（`internal/mpris`）
 - [x] 播控全异步化、按需加载与跨页 Kitty 图层清理、修复歌单时长 `00:00` 与跨版本红心识别
-- [ ] 补齐 `README.md`、`DEVELOPMENT.md` 与桌面 `.desktop` + `assets/lento.svg` 安装配置
+- [x] 补齐 `README.md`、`CHANGELOG.md` 与开源协议 `LICENSE`

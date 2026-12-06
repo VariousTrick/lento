@@ -72,7 +72,15 @@ install -Dm755 lento ~/.local/bin/lento
 
 ## 相关文档
 
+- [更新日志 (CHANGELOG.md)](CHANGELOG.md)
 - [架构设计 (DESIGN.md)](DESIGN.md)
 - [界面规范 (UI.md)](UI.md)
 - [快捷键手册 (KEYBINDINGS.md)](KEYBINDINGS.md)
 - [实施路线图 (PLAN.md)](PLAN.md)
+
+---
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。
+
